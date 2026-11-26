@@ -97,6 +97,7 @@ fun PowerScreen(onBack: () -> Unit) {
         }
     }
     val profiles = remember(merged) { profileStats(merged) }
+    val scenarios = remember(merged) { scenarioStats(merged) }
     val apps = remember(merged) { appStats(merged) }
     val peaks = snapshot?.peaks ?: PowerPeaks()
 
@@ -170,6 +171,7 @@ fun PowerScreen(onBack: () -> Unit) {
                 }
                 item(key = "peaks") { PowerPeaksCard(peaks) }
                 item(key = "profiles") { PowerProfileCard(profiles) }
+                item(key = "scenarios") { PowerScenariosCard(scenarios) }
                 item(key = "apps") { PowerAppsCard(apps) }
                 if (snapshot == null) {
                     item(key = "waiting") {

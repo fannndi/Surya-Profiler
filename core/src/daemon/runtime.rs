@@ -8,7 +8,7 @@
 use super::power::{PowerSample, PowerTick};
 use super::worker;
 use super::worker::RestoredEvent;
-use super::Runtime;
+use super::{observer, Runtime};
 use super::{Event, Snapshot};
 use crate::engine::env::EnvSnapshot;
 
@@ -27,6 +27,7 @@ impl Runtime {
             active: self.active.clone(),
             reason: self.reason.clone(),
             src_pkg: self.src_pkg.clone(),
+            scenario: Some(self.scenario.as_label().to_string()),
         };
         if force || snap != self.last_state {
             self.last_state = snap.clone();
@@ -72,12 +73,22 @@ impl Runtime {
         } else {
             None
         };
+        // Scenario attribution: screen-off is always sleep; a locked panel is
+        // lock screen time even if the observer has not refreshed yet.
+        let scenario = if !self.screen_on {
+            observer::Scenario::Sleep.as_label()
+        } else if self.locked {
+            observer::Scenario::Lock.as_label()
+        } else {
+            self.scenario.as_label()
+        };
         let sample = PowerSample::from_reading(
             tick.captured_at_ms,
             tick.reading,
             self.screen_on,
             pkg,
             self.active.clone(),
+            Some(scenario.to_string()),
         );
         let bucket = self.power.record(&sample, tick.elapsed_ms);
         if self.power_watch {

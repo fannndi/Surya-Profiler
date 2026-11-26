@@ -19,6 +19,7 @@ class PowerModelTest {
         screenOn: Boolean = true,
         pkg: String? = null,
         profile: String? = null,
+        scenario: String? = null,
         minUa: Long = avgUa,
         maxUa: Long = avgUa,
         avgTemp: Float? = null,
@@ -42,6 +43,7 @@ class PowerModelTest {
         samples = samples,
         pkg = pkg,
         profile = profile,
+        scenario = scenario,
         startMs = startMs,
         endMs = endMs,
         energyMwh = energyMwh,
@@ -242,6 +244,34 @@ class PowerModelTest {
         assertEquals(2, stats.size)
         assertEquals("balance", stats[0].profile)
         assertTrue(stats.any { it.profile == "sleep" })
+    }
+
+    @Test fun scenarioStatsWeightByDurationAndIncludeSleep() {
+        val rows = listOf(
+            bucket(1, -300_000, scenario = "video", dur = 40_000),
+            bucket(2, 300_000, scenario = "sleep", screenOn = false, dur = 20_000),
+            bucket(3, -100_000, scenario = null, dur = 5_000),
+        )
+        val stats = scenarioStats(rows)
+        assertEquals("unlabeled buckets are never invented", 2, stats.size)
+        val video = stats.first { it.scenario == "video" }
+        assertEquals(40_000L, video.durMs)
+        assertEquals(-1200.0, video.avgMw, 0.01)
+        val sleep = stats.first { it.scenario == "sleep" }
+        assertEquals(1200.0, sleep.avgMw, 0.01)
+    }
+
+    @Test fun mergeDominatesScenarioByDurationAndScenarioLabelsAreStable() {
+        val merged = mergePowerBuckets(
+            bucket(1, 100, scenario = "video", dur = 20_000),
+            bucket(1, 100, scenario = "sleep", screenOn = false, dur = 40_000),
+        )
+        assertEquals("sleep", merged.scenario)
+        // Stable label mapping (daemon ids never change).
+        assertEquals("Sleep", ScenarioLabels.of("sleep"))
+        assertEquals("Short-form video", ScenarioLabels.of("short"))
+        assertEquals("Screen on", ScenarioLabels.of("idle"))
+        assertEquals("Screen on", ScenarioLabels.of("unknown"))
     }
 
     @Test fun chargeSessionIntegratesNegativeCurrent() {

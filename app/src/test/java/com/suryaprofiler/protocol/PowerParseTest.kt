@@ -85,6 +85,21 @@ class PowerParseTest {
         assertEquals("power-1-2", b.segmentId)
     }
 
+    @Test fun scenarioFieldsAreOptionalOnLegacyRows() {
+        val with = PowerParse.bucket(JSONObject(bucketJson).put("scenario", "video"))!!
+        assertEquals("video", with.scenario)
+        val legacy = PowerParse.bucket(JSONObject(bucketJson))!!
+        assertNull(legacy.scenario)
+        val live = PowerParse.sample(
+            JSONObject(
+                """{"t_ms":10,"current_ua":800000,"voltage_uv":4000000,
+                   "screen_on":true,"scenario":"game"}""",
+            ),
+        )
+        assertEquals("game", live?.scenario)
+        assertNull(PowerParse.sample(JSONObject("""{"t_ms":10,"screen_on":true}"""))?.scenario)
+    }
+
     @Test fun malformedBucketIsRejectedInsteadOfBecomingZeros() {
         val missing = JSONObject(bucketJson).apply { remove("avg_ua") }
         assertNull(PowerParse.bucket(missing))

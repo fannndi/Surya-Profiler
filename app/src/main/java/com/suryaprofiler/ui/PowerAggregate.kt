@@ -122,6 +122,35 @@ internal fun profileStats(buckets: List<PowerBucket>): List<ProfilePowerStat> {
     }.sortedByDescending { it.avgMw }
 }
 
+internal data class ScenarioPowerStat(
+    val scenario: String,
+    val durMs: Long,
+    val avgMw: Double,
+    val avgUa: Double,
+)
+
+/** Usage per scenario label (daemon observer): sleep, video, game, split… */
+internal fun scenarioStats(buckets: List<PowerBucket>): List<ScenarioPowerStat> {
+    val acc = HashMap<String, Acc>()
+    for (b in buckets) {
+        val scenario = b.scenario ?: continue
+        val mw = bucketMw(b) ?: continue
+        val dur = b.durMs.coerceAtLeast(1)
+        val a = acc.getOrPut(scenario) { Acc() }
+        a.durMs += dur
+        a.uaWeighted += b.avgUa.toDouble() * dur
+        a.mwWeighted += mw * dur
+    }
+    return acc.map { (scenario, a) ->
+        ScenarioPowerStat(
+            scenario = scenario,
+            durMs = a.durMs,
+            avgMw = if (a.durMs > 0) a.mwWeighted / a.durMs else 0.0,
+            avgUa = if (a.durMs > 0) a.uaWeighted / a.durMs else 0.0,
+        )
+    }.sortedByDescending { it.avgMw }
+}
+
 internal data class ChargeSession(
     val startMs: Long,
     val endMs: Long,

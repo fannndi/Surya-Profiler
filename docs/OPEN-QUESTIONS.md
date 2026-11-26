@@ -239,13 +239,20 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
 - Still open: live orphan `input_suspend=1` injection was SELinux-denied;
   host coverage exists, device re-test needs a permitting policy.
 
-## 18. Scenario-aware optimization + cross-scenario A/B — next
+## 18. Scenario-aware optimization + cross-scenario A/B — observer done 2026-11-26
 
-- Add a read-only `ScenarioObserver` before any new tuning policy. It must
-  distinguish video/PiP, short-form video, browsing/navigation, gaming,
-  split-screen and Sleep without taking ownership away from MIUI.
-- Keep refresh/DFPS, CPU screen-on floors, thermal safety scenarios and power
-  mode MIUI-owned. Power telemetry stays read-only.
-- User-approved device matrix: YouTube + PiP, TikTok, Chrome, Google Maps,
-  Seven Knights, split-screen and Sleep; use controlled A/B runs with the
-  existing Power history and verify exact stock/MIUI restore after each run.
+- **Done (read-only `ScenarioObserver`):** `daemon/observer/` classifies
+  sleep/lock/split/floating/game/video/short-form/navigation/browsing/idle
+  from media sessions, split/floating windows, MIUI's own `sconfig` choice
+  and package tables, and labels every Power bucket (`scenario` field,
+  additive v3). Power Screen has a "By scenario" card; `diag` reports the
+  scenario + floor regime (floorless/pin/boost). Evidence:
+  [HISTORY.md](HISTORY.md) → `SCENARIO-OBSERVER-2026-11-26.md`.
+- Still MIUI-owned: refresh/DFPS, CPU screen-on floors, thermal safety
+  scenarios, power mode. Power telemetry stays read-only and no scenario
+  takes tuning away from MIUI.
+- **Next:** controlled A/B runs with the existing Power history per scenario
+  (user-approved device matrix: YouTube + PiP, TikTok, Chrome, Google Maps,
+  Seven Knights, split-screen and Sleep; navigation needs one manual Start
+  tap to capture `sconfig` 19) and, only if the data shows a benefit,
+  user-owned scenario→profile mapping (default off).

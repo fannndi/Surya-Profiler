@@ -1681,3 +1681,109 @@ re-attempted on a device/policy that permits the injection.
 
 Final state: Service OFF, stock restore verified, MIUI camera thermal scenario
 preserved, Power history/peaks retained for the next run.
+
+## SCENARIO-OBSERVER-2026-11-26.md
+
+## Scenario observer R&D (read-only signal matrix) + 0.12.0 implementation — 2026-11-26
+
+### Device signal matrix (surya, MIUI 14, daemon OFF, all read-only probes)
+
+Baseline state: `active=null`, `sconfig=0`, floor pin live, all MIUI
+components running (`mi_thermald`, `powerkeeper`, `millet_monitor`,
+`miuibooster`).
+
+| Scenario | MIUI `sconfig` | `msm_performance.cpu_min_freq` | Independent signals |
+|---|---|---|---|
+| Baseline screen-on (Settings) | 0 | pin `0–5:1248000 / 6–7:979200` | — |
+| YouTube video (foreground, playing) | **21 (video)** | pin unchanged | `dumpsys media_session` `state=3` (playerlib session) |
+| YouTube HOME press (no PiP, non-Premium) | **→ 0 live** | pin | playback `state=1`; MIUI releases its scenario with the foreground |
+| YouTube Shorts (foreground) | **21** | pin | **no media session** for Shorts — the long/short-form split signal |
+| Floating Shorts window (HOME on Shorts) | 0 | pin | task `visible=true mode=pinned` (MIUI floating window, PiP-like, no Premium needed) |
+| TikTok (`com.ss.android.ugc.trill`) launch | 0 | **all cores to max `1804800/2304000` for ~40–50 s**, then pin | audio focus `USAGE_MEDIA/CONTENT_TYPE_MOVIE`; "Audio playback" uid section lists trill first |
+| Chrome browsing + scroll | 0 | pin; touch blips big to `1094400`, decays <2.5 s | no media/audio signals |
+| Maps route screen | 0 | pin | turn-by-turn (sconfig 19) not captured — needs a manual Start |
+| Seven Knights launch | 0 | big to `1324800`, then pin | tgame not executed (consistent with 0.7.x) |
+| Split screen (Chrome + game, `am stack move-task 6/7`) | 0 | pin | two `mResumedActivity` records + visible split stacks |
+| Sleep (screen off) | 0 | **pin released → all 0** (floor-less) | `screen_state=0`; cpufreq mins back to kernel 576000/652800 |
+
+Key confirmations:
+
+- `msm_performance` is present and live (`parameters/{cpu_min_freq,cpu_max_freq,
+  core_ctl_register}`); the 0.8.0 "pin 1248000/979200" is the idle screen-on
+  floor. A wake/launch boost temporarily raises it and MIUI restores the
+  previous floor on release; screen-off releases everything to 0.
+- `thermal_message/` exposes additional read-only signals the observer uses:
+  `cpu_limits` (active per-CPU thermal caps), `boost`, `power`,
+  `screen_state`, `temp_state`, `subsystem`.
+- `logcat -b events -d -s wm_resume_activity wm_set_resumed_activity` works
+  (an earlier `-t 40 -s …` ordering quirk hid the tags).
+- TikTok's package on this device is `com.ss.android.ugc.trill`; MX Player
+  (`com.mxtech.videoplayer.ad`) is available as a free system-PiP candidate.
+
+### Implementation (0.12.0 candidate, checkpoint)
+
+- New `daemon/observer/` (read-only): `mod.rs` (Scenario × {Sleep, Lock,
+  Split, Float, Game, Video, ShortForm, Navigation, Browsing, Idle},
+  FloorRegime × {Floorless, Pin, Boost}, pure `classify`), `probe.rs`
+  (`dumpsys media_session` parser for playback + "Audio playback" uids,
+  `msm_performance.cpu_min_freq` parser, `sconfig` base decode) and tests.
+  The floating-window parser (`parse_pinned`) lives with the other
+  `dumpsys window` parsers in `watcher::peek` (same dump as the split probe).
+- The split probe thread now enriches its message with one observation
+  (pinned, media, sconfig base, floors) whenever the screen is on and
+  unlocked; classification re-runs on observations, screen/lock changes and
+  foreground changes. Priority: lock > split > floating > game (user mapping
+  or MIUI game-family sconfig 9/10/13/16/20/23) > navigation (19) > video
+  (21 or attributed `state=3`) > short-form (audio playback + package table,
+  no session) > browsing (package table) > idle. No debounce: bucket
+  attribution is duration-weighted, like the pkg/profile fields.
+- Power telemetry: `PowerSample`/`PowerBucket` gain an additive `scenario`
+  field (proto v3 additive; legacy JSONL rows deserialize as `None`).
+  Aggregation is duration-dominant with the same "unknown never invents"
+  rule as pkg/profile; screen-off buckets always carry `sleep`.
+- Snapshot event and `diag` gain `scenario` (+ `floor_regime` in diag).
+- UI: Power screen adds a "By scenario" card (labels: Sleep, Lock screen,
+  Split screen, Floating window, Gaming, Video, Short-form video,
+  Navigation, Browsing, Screen on); Diagnostics thermal card shows the
+  live usage scenario + floor regime.
+- Ownership untouched: the observer never writes a node and never takes a
+  scenario away from MIUI — PowerKeeper's sconfig choice (21 video, 19
+  navigation, camera yields) remains MIUI-owned and the observer only
+  labels telemetry.
+
+### Host verification
+
+- `./scripts/check.sh`: fmt, clippy, architecture, **281 Rust unit tests**
+  (incl. 12 observer tests + 4 scenario power tests), **21 daemon E2E**
+  (new `observer_labels_power_with_the_scenario_and_regime` covering the
+  video→game transition, floor regime in diag and the sleep label),
+  Kotlin JVM tests (scenario aggregation/merge/labels + additive parsing),
+  asset lockstep and APK build all pass.
+
+### Device verification (surya, 2026-11-26, manual `serve`, enabled=false)
+
+A telemetry-only daemon session (state dir `/data/local/tmp/obs-state`,
+`enabled=false` → zero tuning writes, single-writer respected) walked the
+scenario matrix live:
+
+| Step | Result |
+|---|---|
+| Startup | `hello`, `state.scenario="idle"`; env read the idle pin (`little_min 1248 / big_min 979`) |
+| YouTube video | `am start` deep link + `fg` → log `observer: idle -> video (sconfig base Some(21), media Some("com.google.android.youtube"))`, `state.scenario="video"` |
+| TikTok launch | `observer: … -> short` (sconfig 0, media None — audio-playback + package table path) |
+| YouTube background playback | After HOME, `media` stayed `state=3` but the launcher foreground stayed `idle` — a background player never labels the foreground (conservative by design) |
+| Split screen | `am stack move-task` (Chrome+Settings) → `multi_window:true` + `observer: browse -> split`, `state.scenario="split"` |
+| Sleep / wake | `screen` off → `split -> sleep` immediately (panel-state driven, no probe wait); wake → `split -> split...sleep -> split` |
+| Power buckets | `power-history.jsonl` rows carry `scenario` (`"browse"`, `"split"` with `pkg` attribution intact) |
+| Diagnostics | `diag.scenario="split"`, `diag.floor_regime="pin"` |
+| Shutdown | stdin shutdown → `exit cleanup: ok=true`, holds released, daemon exited |
+
+Device state after the session: `sconfig=0`, floor pin normal, `holds.json`
+all false/null, `doctor ok:true`, split exited, floating windows closed,
+R&D artifacts removed. The floating-window (`float`) classification is
+verified through the real 2026-11-26 capture fixture (unit test +
+`parse_pinned`) — MIUI only offers the float gesture opportunistically, so
+the synthetic-in-daemon path was not reproducible on demand this session.
+
+Not exercised live: MIUI's navigation scenario (`sconfig` 19) — turn-by-turn
+needs one manual Start tap; planned for the first scenario A/B run.

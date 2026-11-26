@@ -147,6 +147,9 @@ pub struct Snapshot {
     pub reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src_pkg: Option<String>,
+    /// Read-only usage scenario label from the daemon observer (additive v3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
 }
 
 /// Watcher liveness for diagnostics (restart happens on the next tick).
@@ -185,6 +188,12 @@ pub struct DiagInfo {
     /// `Some(true)`/`Some(false)` only when a foreground package is known.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub miui_sp_game: Option<bool>,
+    /// Read-only usage scenario label (daemon observer; diagnostics).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
+    /// Floor regime at the last observation (pin/boost/floorless).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floor_regime: Option<String>,
     /// UFS health (read-only): `life_time_estimation_a` / `eol_info` raw hex.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_life: Option<String>,

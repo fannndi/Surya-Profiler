@@ -27,6 +27,7 @@ fn sample(t_ms: u64, r: PowerReading, screen_on: bool, pkg: &str, profile: &str)
         screen_on,
         Some(pkg.to_string()),
         Some(profile.to_string()),
+        None,
     )
 }
 
@@ -60,6 +61,7 @@ fn row(
         samples: 1,
         pkg: pkg.map(str::to_string),
         profile: profile.map(str::to_string),
+        scenario: None,
         start_ms: None,
         end_ms: None,
         energy_mwh: None,
@@ -76,6 +78,7 @@ fn optional_bucket_fields_round_trip_and_legacy_rows_default_to_none() {
         true,
         Some("app"),
         Some("game"),
+        None,
         60_000,
     );
     let b = a.to_bucket();
@@ -241,11 +244,13 @@ fn aggregator_unknown_attribution_can_win() {
         true,
         Some("app"),
         Some("game"),
+        None,
         3_000,
     );
     a.add(
         &reading(300_000, 4_000_000, 30.0, 80),
         true,
+        None,
         None,
         None,
         54_000,
@@ -376,6 +381,7 @@ fn aggregator_weights_mixed_cadence_by_elapsed_interval() {
         true,
         Some("app.fast"),
         Some("game"),
+        None,
         3_000,
     ));
     assert!(a.add(
@@ -383,6 +389,7 @@ fn aggregator_weights_mixed_cadence_by_elapsed_interval() {
         true,
         Some("app.slow"),
         Some("balance"),
+        None,
         30_000,
     ));
     let b = a.to_bucket();
@@ -458,6 +465,7 @@ fn zero_elapsed_reading_updates_extrema_without_weighting_averages() {
         true,
         Some("app"),
         Some("game"),
+        None,
         3_000,
     );
     a.add(
@@ -465,6 +473,7 @@ fn zero_elapsed_reading_updates_extrema_without_weighting_averages() {
         true,
         Some("other"),
         Some("sleep"),
+        None,
         0,
     );
     let b = a.to_bucket();
@@ -549,6 +558,7 @@ fn missing_power_updates_live_but_not_history() {
         true,
         Some("app".into()),
         Some("balance".into()),
+        None,
     );
     assert!(h.record(&s, 1_000).is_none());
     assert_eq!(h.bucket_count(), 0);
@@ -638,6 +648,7 @@ fn corrupt_lines_are_skipped() {
         samples: 1,
         pkg: Some("app".into()),
         profile: Some("game".into()),
+        scenario: None,
         start_ms: None,
         end_ms: None,
         energy_mwh: None,
@@ -670,6 +681,7 @@ fn old_rows_are_trimmed_on_load() {
         samples: 1,
         pkg: None,
         profile: None,
+        scenario: None,
         start_ms: None,
         end_ms: None,
         energy_mwh: None,
@@ -913,5 +925,144 @@ fn window_clamps_and_filters() {
     assert_eq!(snap.window_s, super::model::MIN_WINDOW_S);
     let snap = h.snapshot(u64::MAX);
     assert_eq!(snap.window_s, super::model::MAX_WINDOW_S);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scenario_attribution_is_duration_dominant_and_unknown_never_invents() {
+    let mut a = Aggregator::new(1_000);
+    a.add(
+        &reading(100_000, 4_000_000, 30.0, 80),
+        true,
+        Some("app"),
+        Some("game"),
+        Some("video"),
+        3_000,
+    );
+    // Most of the minute ran before the observer produced a label.
+    a.add(
+        &reading(100_000, 4_000_000, 30.0, 80),
+        true,
+        None,
+        None,
+        None,
+        54_000,
+    );
+    let b = a.to_bucket();
+    assert_eq!(b.scenario, None, "unobserved time must win the tie");
+
+    let mut a = Aggregator::new(2_000);
+    a.add(
+        &reading(100_000, 4_000_000, 30.0, 80),
+        true,
+        Some("app"),
+        Some("game"),
+        Some("video"),
+        50_000,
+    );
+    a.add(
+        &reading(100_000, 4_000_000, 30.0, 80),
+        true,
+        None,
+        None,
+        None,
+        3_000,
+    );
+    let b = a.to_bucket();
+    assert_eq!(b.scenario.as_deref(), Some("video"));
+}
+
+#[test]
+fn screen_off_buckets_carry_the_sleep_scenario() {
+    let dir = tmp("power-scenario-sleep");
+    let mut h = PowerHistory::load_with(&dir, 1_000, 3_600_000);
+    let t0 = aligned(1_000);
+    h.record(
+        &PowerSample::from_reading(
+            t0,
+            reading(300_000, 4_000_000, 30.0, 70),
+            false,
+            None,
+            Some("sleep".into()),
+            Some("sleep".into()),
+        ),
+        1_000,
+    );
+    h.flush();
+    let b = &h.snapshot(600).history[0];
+    assert_eq!(b.scenario.as_deref(), Some("sleep"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn scenario_merges_duration_weighted_across_same_minute_segments() {
+    use super::aggregate::merge_buckets;
+    let mut sleep_bucket = row(
+        1_000,
+        20_000,
+        100,
+        4_000_000,
+        None,
+        false,
+        None,
+        Some("sleep"),
+    );
+    sleep_bucket.scenario = Some("sleep".into());
+    let mut video_bucket = row(
+        1_000,
+        40_000,
+        -500_000,
+        4_000_000,
+        None,
+        true,
+        Some("app"),
+        Some("game"),
+    );
+    video_bucket.scenario = Some("video".into());
+    let merged = merge_buckets(sleep_bucket, video_bucket);
+    assert_eq!(
+        merged.scenario.as_deref(),
+        Some("video"),
+        "40 s video > 20 s sleep"
+    );
+    assert_eq!(merged.dur_ms, 60_000);
+}
+
+#[test]
+fn scenario_round_trips_and_legacy_rows_default_to_none() {
+    let dir = tmp("power-scenario-legacy");
+    let path = dir.join(super::model::HISTORY_FILE);
+    // A legacy row (no scenario field) must load without a None invention.
+    let legacy = row(
+        1_000,
+        1_000,
+        -500_000,
+        4_000_000,
+        None,
+        true,
+        Some("app"),
+        Some("game"),
+    );
+    let legacy_json = serde_json::to_string(&legacy).unwrap();
+    assert!(!legacy_json.contains("scenario"));
+    std::fs::write(&path, legacy_json + "\n").unwrap();
+    let loaded = store::load_history(&dir);
+    assert_eq!(loaded[0].scenario, None);
+
+    // A row carrying a scenario field round-trips through append.
+    let mut with_scene = row(
+        2_000,
+        1_000,
+        -500_000,
+        4_000_000,
+        None,
+        true,
+        Some("app"),
+        Some("game"),
+    );
+    with_scene.scenario = Some("split".into());
+    store::append(&dir, &with_scene).unwrap();
+    let loaded = store::load_history(&dir);
+    assert_eq!(loaded[1].scenario.as_deref(), Some("split"));
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -67,10 +67,19 @@ impl Runtime {
     }
 
     /// Multi-window state change from the `dumpsys window` probe.
-    pub(crate) fn on_mw(&mut self, active: bool, other: Option<String>, started: Instant) {
+    pub(crate) fn on_mw(
+        &mut self,
+        active: bool,
+        other: Option<String>,
+        started: Instant,
+        scene: Option<observer::Observation>,
+    ) {
         if self.last_fg_at.is_some_and(|live| started < live) {
             self.log("mw: stale split probe ignored (a live event arrived)");
             return;
+        }
+        if let Some(scene) = scene {
+            self.update_scene(scene);
         }
         if self.multi_window != active || self.second_window != other {
             self.multi_window = active;
@@ -84,40 +93,97 @@ impl Runtime {
             self.emit_state(false);
             self.evaluate("multiwindow", None);
         }
+        // The scene label also depends on split state; the observation may
+        // not have changed while the layout did.
+        self.reclassify();
+    }
+
+    /// Stores a fresh observation and re-runs the (pure) classification.
+    pub(crate) fn update_scene(&mut self, obs: observer::Observation) {
+        self.floor_regime = obs.floors.map(|f| observer::floor_regime(&f));
+        self.scene_obs = obs;
+        self.reclassify();
+    }
+
+    /// Re-runs the pure scenario classification from current world state.
+    /// Called on observations, screen/lock changes and foreground changes.
+    pub(crate) fn reclassify(&mut self) {
+        let prev = self.scenario;
+        let next = observer::classify(observer::Scene {
+            screen_on: self.screen_on,
+            locked: self.locked,
+            split: self.multi_window,
+            fg: self.last_real.as_deref(),
+            game_mapped: self.game_mapped_now(),
+            obs: &self.scene_obs,
+        });
+        if next != prev {
+            self.scenario = next;
+            self.log(&format!(
+                "observer: {} -> {} (sconfig base {:?}, media {:?}, split {}, pinned {:?})",
+                prev.as_label(),
+                next.as_label(),
+                self.scene_obs.sconfig_base,
+                self.scene_obs.media_playing_pkg,
+                self.multi_window,
+                self.scene_obs.pinned,
+            ));
+            self.emit_state(false);
+        }
+    }
+
+    /// True when the real foreground app is mapped to the Game profile.
+    fn game_mapped_now(&self) -> bool {
+        let Some(fg) = self.last_real.as_deref() else {
+            return false;
+        };
+        self.config
+            .get()
+            .effective_app_map()
+            .get(fg)
+            .map(String::as_str)
+            == Some("game")
     }
 
     /// One-shot split-screen probe on a short thread (never blocks the main
     /// loop). At most one in flight; the thread clears the flag on exit.
+    /// Screen-on probes also enrich the message with a read-only scenario
+    /// observation (floating window, media session, sconfig, floors).
     pub(crate) fn peek_mw_now(&mut self) {
         if self.mw_probe.swap(true, Ordering::AcqRel) {
             return;
         }
         let tx = self.tx.clone();
         let flag = self.mw_probe.clone();
+        let enrich = self.screen_on && !self.locked;
         let _ = std::thread::Builder::new()
             .name("mw-probe".into())
             .spawn(move || {
                 let started = Instant::now();
-                let res = watcher::peek_mw();
+                let Some(text) = watcher::peek_window() else {
+                    flag.store(false, Ordering::Release);
+                    return;
+                };
+                let scene = enrich.then(|| {
+                    let pinned = watcher::parse_pinned(&text);
+                    observer::observe(pinned)
+                });
                 flag.store(false, Ordering::Release);
-                if let Some(res) = res {
-                    match res {
-                        Some((_primary, secondary)) => {
-                            let _ = tx.send(Msg::Mw {
-                                active: true,
-                                other: Some(secondary),
-                                started,
-                            });
-                        }
-                        None => {
-                            let _ = tx.send(Msg::Mw {
-                                active: false,
-                                other: None,
-                                started,
-                            });
-                        }
-                    }
-                }
+                let msg = match watcher::parse_split_panes(&text) {
+                    Some((_primary, secondary)) => Msg::Mw {
+                        active: true,
+                        other: Some(secondary),
+                        started,
+                        scene,
+                    },
+                    None => Msg::Mw {
+                        active: false,
+                        other: None,
+                        started,
+                        scene,
+                    },
+                };
+                let _ = tx.send(msg);
             });
     }
 

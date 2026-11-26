@@ -4,6 +4,32 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## Unreleased — 0.12.0 candidate (scenario observer, read-only)
+
+- **Read-only scenario observer (`daemon/observer/`).** Labels every power
+  sample and one-minute bucket with the usage scenario: sleep, lock, split,
+  float (MIUI floating/PiP-like window), game, video, short-form, nav,
+  browse, idle. Sources: media sessions (`state=3` + the "Audio playback"
+  uid section), `dumpsys window` `mode=pinned`, MIUI's own `sconfig` choice
+  (21 video / 19 navigation / game-family 9/10/13/16/20/23), screen+lock
+  state, split state and package tables. Priority: lock > split > float >
+  game > MIUI scenario > attributed playback > package table > idle.
+- **Floor regime marker** (diagnostics): `floorless` (screen-off release or
+  adb-driven), `pin` (idle screen-on), `boost` (MIUI wake/launch boost) —
+  derived from `msm_performance.cpu_min_freq`; the observer never fights the
+  floor (hard rule 1).
+- **Power usage per scenario.** Additive proto v3 `scenario` field on
+  samples/buckets (legacy JSONL rows parse as `None`); duration-dominant
+  aggregation with the same unknown-wins rule as pkg/profile; screen-off
+  buckets always carry `sleep`. The Power screen gains a "By scenario"
+  card; `diag` exposes the live scenario + regime; the `state` event carries
+  the scenario label.
+- Ownership untouched: no new writes, no scenario taken from MIUI.
+- Host: 281 Rust unit tests, 21 daemon E2E (incl. a scenario-transition
+  E2E), Kotlin JVM tests for scenario aggregation/merge/labels + additive
+  parsing; fmt/clippy/architecture/asset lockstep clean.
+- Device evidence: `docs/HISTORY.md` → `SCENARIO-OBSERVER-2026-11-26.md`.
+
 ## 0.11.0 — 2026-11-26 (Power usage + Phase 0 safety/telemetry integrity)
 
 - Startup foreground peek keeps mapped apps active across daemon restarts;

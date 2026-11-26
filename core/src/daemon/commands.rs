@@ -6,6 +6,7 @@
 mod foreground;
 
 use super::arbiter;
+use super::observer;
 use super::proto::{DiagInfo, Watchers};
 use super::watcher;
 use super::worker::{self, Work};
@@ -78,6 +79,9 @@ impl Runtime {
                         self.peek_now("unlock");
                     }
                 }
+                // The scenario label follows the panel state immediately
+                // (sleep/lock) even before the next observation probe.
+                self.reclassify();
                 self.emit_state(false);
                 // screen state changed: re-sync the MIUI saver gate (it is
                 // visibility-gated) without waiting for a decision.
@@ -163,6 +167,8 @@ impl Runtime {
                     foreground: self.last_fg.clone(),
                     active: self.active.clone(),
                     reason: self.reason.clone(),
+                    scenario: Some(self.scenario.as_label().to_string()),
+                    floor_regime: self.floor_regime.map(|r| r.as_label().to_string()),
                     watchers: Watchers {
                         fg: self
                             .fg_watcher

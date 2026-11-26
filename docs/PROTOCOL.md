@@ -132,10 +132,20 @@ attributed partial. Peaks pair a bucket's extreme current with that bucket's
 average voltage; this is documented so a peak watt is not mistaken for a
 sample-exact value.
 
+**Scenario label (additive v3, 0.12.0):** samples and buckets carry an
+optional `scenario` string from the daemon's read-only observer:
+`sleep`, `lock`, `split`, `float` (MIUI floating/PiP-like window),
+`game`, `video`, `short` (short-form), `nav`, `browse`, `idle`. Legacy rows
+omit the field (parsed as `None`); aggregation is duration-dominant with the
+same unknown-wins rule, and screen-off buckets always carry `sleep`.
+Classification never writes a node and never takes a scenario away from
+MIUI.
+
 ## Diagnostics payload
 
 `diag.diag` carries the config, env snapshot, watchers, holds, the newest
-`thermal_events`, `miui_sp_game`, storage health (`storage_life`,
+`thermal_events`, `miui_sp_game`, the read-only usage `scenario` +
+`floor_regime` (`floorless`/`pin`/`boost`), storage health (`storage_life`,
 `storage_eol`, raw UFS hex), `downscale_held/apps`, `display_held/preset` and
 `recent_logs` — the last ~120 daemon
 log lines (oldest first, `<utc> <tag> [component] message`; `tag`

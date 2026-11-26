@@ -150,3 +150,125 @@ fn power_samples_stream_history_and_clear() {
     d.send(json!({"cmd":"shutdown"}));
     d.wait_for(|v| v["event"] == "bye", Duration::from_secs(10));
 }
+
+/// The read-only scenario observer labels Power samples with the usage
+/// scenario: MIUI's own sconfig (21 video / 9 game) and media playback
+/// attribution drive the label; the floor regime shows up in diag.
+#[test]
+fn observer_labels_power_with_the_scenario_and_regime() {
+    let dir = tmp("scenario-e2e");
+    let state = dir.join("state");
+    let root = dir.join("root");
+    std::fs::create_dir_all(&root).unwrap();
+    set_battery(&root, -1_240_000, "Charging", 78);
+    write_node(
+        &root,
+        "sys/class/power_supply/battery/voltage_now",
+        "4120000\n",
+    );
+    write_node(&root, "sys/class/power_supply/battery/temp", "324\n");
+    write_node(&root, "sys/class/power_supply/battery/cycle_count", "34\n");
+    write_node(&root, "sys/class/power_supply/battery/input_suspend", "0\n");
+    write_node(
+        &root,
+        "sys/class/power_supply/battery/battery_charging_enabled",
+        "1\n",
+    );
+    // MIUI's own scenario choice + the idle screen-on pin (2026-11-26
+    // device capture).
+    write_node(&root, "sys/class/thermal/thermal_message/sconfig", "21\n");
+    write_node(
+        &root,
+        "sys/module/msm_performance/parameters/cpu_min_freq",
+        "0:1248000 1:1248000 2:1248000 3:1248000 4:1248000 5:1248000 6:979200 7:979200\n",
+    );
+
+    let dumpsys = dir.join("dumpsys.sh");
+    std::fs::write(
+        &dumpsys,
+        r#"#!/bin/sh
+case "$1" in
+  window)
+    printf '* Task{a23ecfd #116 type=standard A=10155:com.android.chrome U=0 visible=true mode=fullscreen translucent=false sz=1}\n'
+    ;;
+  media_session)
+    printf '  Media button session is com.google.android.youtube/YouTube playerlib (userId=0)\n'
+    printf '      state=PlaybackState {state=3, position=0, buffered position=0, speed=1.0, updated=1, actions=0, custom actions=[], active item id=-1, error=null}\n'
+    printf 'Audio playback (lastly played comes first)\n'
+    printf '  uid=10153 packages=com.google.android.youtube\n'
+    ;;
+esac
+"#,
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dumpsys, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    let cfg_path = dir.join("config.json");
+    std::fs::write(
+        &cfg_path,
+        r#"{"schema":2,"enabled":false,"dynamic":false,"base_profile":"balance"}"#,
+    )
+    .unwrap();
+    let mut d = Daemon::spawn_env(
+        &state,
+        &cfg_path,
+        &[
+            ("SURYAPROFILER_SYSFS_ROOT", root.to_str().unwrap()),
+            ("SURYAPROFILER_DUMPSYS_BIN", dumpsys.to_str().unwrap()),
+            ("SURYAPROFILER_POWER_SAMPLE_MS", "60"),
+            ("SURYAPROFILER_POWER_BUCKET_MS", "200"),
+        ],
+    );
+    d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
+    d.send(json!({"cmd":"power","watch":true,"window_s":600}));
+
+    // Screen-on foreground change triggers the enriched window probe.
+    d.send(json!({"cmd":"screen","on":true,"locked":false}));
+    d.send(json!({"cmd":"fg","pkg":"com.google.android.youtube"}));
+    d.wait_for(
+        |v| v["event"] == "state" && v["state"]["scenario"] == "video",
+        Duration::from_secs(5),
+    );
+    let live = d.wait_for(
+        |v| v["event"] == "power_live" && v["sample"]["scenario"] == "video",
+        Duration::from_secs(5),
+    );
+    assert_eq!(
+        live["sample"]["scenario"], "video",
+        "power samples carry the observer label"
+    );
+
+    // MIUI's game scenario takes over the label on the next observation.
+    // (A repeated same-package `fg` is deduped without a re-probe, so the
+    // probe is triggered by the foreground switch itself.)
+    write_node(&root, "sys/class/thermal/thermal_message/sconfig", "9\n");
+    d.send(json!({"cmd":"fg","pkg":"com.netmarble.skiagb"}));
+    d.wait_for(
+        |v| v["event"] == "state" && v["state"]["scenario"] == "game",
+        Duration::from_secs(5),
+    );
+
+    // Diagnostics expose the scenario + floor regime.
+    d.send(json!({"cmd":"diag"}));
+    let diag = d.wait_for(|v| v["event"] == "diag", Duration::from_secs(5));
+    assert_eq!(diag["diag"]["scenario"], "game");
+    assert_eq!(diag["diag"]["floor_regime"], "pin");
+
+    d.send(json!({"cmd":"screen","on":false,"locked":true}));
+    d.wait_for(
+        |v| v["event"] == "state" && v["state"]["scenario"] == "sleep",
+        Duration::from_secs(5),
+    );
+    let live = d.wait_for(
+        |v| v["event"] == "power_live" && v["sample"]["scenario"] == "sleep",
+        Duration::from_secs(5),
+    );
+    assert_eq!(live["sample"]["screen_on"], false);
+
+    d.send(json!({"cmd":"shutdown"}));
+    d.wait_for(|v| v["event"] == "bye", Duration::from_secs(10));
+}

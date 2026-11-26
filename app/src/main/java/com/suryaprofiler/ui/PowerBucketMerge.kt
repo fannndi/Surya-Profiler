@@ -60,6 +60,8 @@ internal fun mergePowerBuckets(a: PowerBucket, b: PowerBucket): PowerBucket {
         (if (b.screenOn && b.pkg == null) b.durMs else 0)
     val profileUnknownMs = (if (a.profile == null) a.durMs else 0) +
         (if (b.profile == null) b.durMs else 0)
+    val scenarioUnknownMs = (if (a.scenario == null) a.durMs else 0) +
+        (if (b.scenario == null) b.durMs else 0)
     return PowerBucket(
         tMs = a.tMs,
         pct = b.pct ?: a.pct,
@@ -81,6 +83,11 @@ internal fun mergePowerBuckets(a: PowerBucket, b: PowerBucket): PowerBucket {
             profileUnknownMs,
             a.profile?.let { it to a.durMs },
             b.profile?.let { it to b.durMs },
+        ),
+        scenario = dominant(
+            scenarioUnknownMs,
+            a.scenario?.let { it to a.durMs },
+            b.scenario?.let { it to b.durMs },
         ),
         startMs = startMs,
         endMs = endMs,

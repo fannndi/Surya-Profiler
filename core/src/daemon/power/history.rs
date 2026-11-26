@@ -94,6 +94,7 @@ impl PowerHistory {
             sample.screen_on,
             sample.pkg.as_deref(),
             sample.profile.as_deref(),
+            sample.scenario.as_deref(),
             elapsed_ms,
         );
         // The first reading (or the first after a suspend gap) has no elapsed

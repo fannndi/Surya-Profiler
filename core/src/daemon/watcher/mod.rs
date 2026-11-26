@@ -41,7 +41,7 @@ fn logcat_bin() -> String {
     LOGCAT.to_string()
 }
 
-fn dumpsys_bin() -> String {
+pub(crate) fn dumpsys_bin() -> String {
     if crate::engine::probe::allow_env_overrides() {
         if let Ok(v) = std::env::var("SURYAPROFILER_DUMPSYS_BIN") {
             return v;
@@ -139,4 +139,4 @@ mod peek;
 mod tests;
 
 pub use parse::{is_fresh, now_epoch, parse_fg_line, RESTART_BACKOFF};
-pub use peek::{peek_fg, peek_mw};
+pub use peek::{parse_pinned, parse_split_panes, peek_fg, peek_window};

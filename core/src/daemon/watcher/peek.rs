@@ -32,14 +32,9 @@ fn peek_fg_logcat() -> Option<String> {
         .map(|(_, pkg)| pkg)
 }
 
-/// One-shot split-screen probe: `dumpsys window` lists each visible task
-/// with `mode=split-screen-primary|secondary`. MIUI's `ProcessMonitor` stream
-/// does not fire for every split transition (verified 2026-11-20), so this is
-/// the authoritative source.
-///
-/// `None` = probe failed; `Some(None)` = no split; `Some(Some((top, bottom)))`
-/// = both panes. Blocking, call from a short-lived thread.
-pub fn peek_mw() -> Option<Option<(String, String)>> {
+/// One-shot raw `dumpsys window` capture (split panes + floating windows).
+/// Blocking, call from a short-lived thread. `None` = probe failed.
+pub fn peek_window() -> Option<String> {
     let out = crate::platform::run(
         &dumpsys_bin(),
         &["window"],
@@ -48,9 +43,17 @@ pub fn peek_mw() -> Option<Option<(String, String)>> {
     if !out.success() {
         return None;
     }
-    Some(parse_split_panes(&out.stdout_lossy()))
+    Some(out.stdout_lossy())
 }
 
+/// One-shot split-screen probe from an already-captured window dump.
+///
+/// `dumpsys window` lists each visible task with
+/// `mode=split-screen-primary|secondary`. MIUI's `ProcessMonitor` stream
+/// does not fire for every split transition (verified 2026-11-20), so the
+/// dump is the authoritative source. Callers fetch the text once with
+/// [`peek_window`] and derive both the split panes and the floating window
+/// (`parse_pinned`) from it.
 /// Parse the compact `dumpsys window` task lines:
 /// `* Task{... #211 ... A=10155:com.android.chrome ... visible=true mode=split-screen-primary ...}`
 pub fn parse_split_panes(text: &str) -> Option<(String, String)> {
@@ -92,6 +95,15 @@ fn task_package(line: &str) -> Option<String> {
     } else {
         Some(pkg.to_string())
     }
+}
+
+/// Foreground package of a visible floating window: a task line with
+/// `visible=true mode=pinned` (MIUI floating window / PiP-like surface,
+/// device-verified 2026-11-26). `None` = no such visible task.
+pub fn parse_pinned(text: &str) -> Option<String> {
+    text.lines()
+        .filter(|l| l.contains("visible=true") && l.contains("mode=pinned"))
+        .find_map(task_package)
 }
 
 fn peek_fg_dumpsys() -> Option<String> {

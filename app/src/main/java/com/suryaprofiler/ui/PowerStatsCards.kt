@@ -146,4 +146,67 @@ internal fun PowerAppsCard(stats: List<AppPowerStat>) {
     }
 }
 
+/** Display labels for the daemon's stable scenario ids (read-only observer). */
+internal object ScenarioLabels {
+    fun of(id: String): String = when (id) {
+        "sleep" -> "Sleep"
+        "lock" -> "Lock screen"
+        "split" -> "Split screen"
+        "float" -> "Floating window"
+        "game" -> "Gaming"
+        "video" -> "Video"
+        "short" -> "Short-form video"
+        "nav" -> "Navigation"
+        "browse" -> "Browsing"
+        else -> "Screen on"
+    }
+}
+
+@Composable
+internal fun PowerScenariosCard(stats: List<ScenarioPowerStat>) {
+    SectionCard("By scenario") {
+        val usable = stats.filter { it.durMs >= 120_000 }
+        if (usable.isEmpty()) {
+            Text(
+                "Scenarios appear after 2+ minutes of recorded usage (sleep " +
+                    "counts too).",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            return@SectionCard
+        }
+        usable.forEach { s ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    ScenarioLabels.of(s.scenario),
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    formatPowerWithDirection(s.avgMw) + " · " + formatCurrent(s.avgUa.roundToLong()),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    fmtDuration(s.durMs / 1000),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            "Labels come from the read-only observer: media playback, split/" +
+                "floating windows, MIUI's own thermal scenario and screen " +
+                "state. No scenario takes tuning away from MIUI.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 

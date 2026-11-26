@@ -168,6 +168,10 @@ internal fun ThermalCard(env: EnvSnapshot?, diag: DiagInfo?) {
         KV("CPU6 cooling", fmtCooling(env.cpu6Cooling, env.cpu6CoolingMax))
         KV("CPU7 cooling", fmtCooling(env.cpu7Cooling, env.cpu7CoolingMax))
         KV("Policy max", "L ${fmtMhz(env.littleMaxMhz)} · B ${fmtMhz(env.bigMaxMhz)}")
+        diag?.let { d ->
+            KV("Usage scenario", d.scenario ?: "—")
+            KV("Floor regime", d.floorRegime ?: "—")
+        }
         Text(
             "mi_thermald owns the scenario; Surya swaps stock/custom per profile.",
             style = MaterialTheme.typography.labelSmall,

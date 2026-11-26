@@ -32,8 +32,10 @@ pub struct Aggregator {
     pct: Option<u8>,
     pkg_counts: HashMap<String, u64>,
     prof_counts: HashMap<String, u64>,
+    scene_counts: HashMap<String, u64>,
     pkg_unknown_ms: u64,
     prof_unknown_ms: u64,
+    scene_unknown_ms: u64,
 }
 
 impl Aggregator {
@@ -54,19 +56,23 @@ impl Aggregator {
             pct: None,
             pkg_counts: HashMap::new(),
             prof_counts: HashMap::new(),
+            scene_counts: HashMap::new(),
             pkg_unknown_ms: 0,
             prof_unknown_ms: 0,
+            scene_unknown_ms: 0,
         }
     }
 
     /// Adds one reading. Requires current + voltage (the caller skips
-    /// history for a sensor that reports neither).
+    /// history for a sensor that reports neither). `scenario` is the
+    /// observer's label for the reading's context (exists screen-off too).
     pub fn add(
         &mut self,
         reading: &PowerReading,
         screen_on: bool,
         pkg: Option<&str>,
         profile: Option<&str>,
+        scenario: Option<&str>,
         interval_ms: u64,
     ) -> bool {
         let (Some(ua), Some(uv)) = (reading.current_ua, reading.voltage_uv) else {
@@ -105,6 +111,11 @@ impl Aggregator {
                 *self.prof_counts.entry(profile.to_string()).or_insert(0) += interval_ms;
             } else {
                 self.prof_unknown_ms = self.prof_unknown_ms.saturating_add(interval_ms);
+            }
+            if let Some(scenario) = scenario {
+                *self.scene_counts.entry(scenario.to_string()).or_insert(0) += interval_ms;
+            } else {
+                self.scene_unknown_ms = self.scene_unknown_ms.saturating_add(interval_ms);
             }
         }
         self.samples += 1;
@@ -145,6 +156,7 @@ impl Aggregator {
                 None
             },
             profile: mode(&self.prof_counts, self.prof_unknown_ms),
+            scenario: mode(&self.scene_counts, self.scene_unknown_ms),
             start_ms: Some(self.t_ms),
             end_ms: Some(self.t_ms.saturating_add(self.dur_ms)),
             energy_mwh: Some(
@@ -202,6 +214,8 @@ pub(super) fn merge_buckets(a: PowerBucket, b: PowerBucket) -> PowerBucket {
     });
     let prof_unknown_ms = if a.profile.is_none() { a.dur_ms } else { 0 }
         .saturating_add(if b.profile.is_none() { b.dur_ms } else { 0 });
+    let scene_unknown_ms = if a.scenario.is_none() { a.dur_ms } else { 0 }
+        .saturating_add(if b.scenario.is_none() { b.dur_ms } else { 0 });
     let energy_mwh = match (a.energy_mwh, b.energy_mwh) {
         (Some(a), Some(b)) => Some(a + b),
         _ if a.energy_mwh.is_some() || b.energy_mwh.is_some() => {
@@ -243,6 +257,13 @@ pub(super) fn merge_buckets(a: PowerBucket, b: PowerBucket) -> PowerBucket {
                 b.profile.map(|profile| (profile, b.dur_ms)),
             ],
             prof_unknown_ms,
+        ),
+        scenario: dominant(
+            [
+                a.scenario.map(|scenario| (scenario, a.dur_ms)),
+                b.scenario.map(|scenario| (scenario, b.dur_ms)),
+            ],
+            scene_unknown_ms,
         ),
         start_ms,
         end_ms,

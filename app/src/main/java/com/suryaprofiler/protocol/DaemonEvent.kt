@@ -76,6 +76,7 @@ sealed interface DaemonEvent {
         val active: String?,
         val reason: String?,
         val srcPkg: String?,
+        val scenario: String? = null,
     )
 
     companion object {
@@ -94,6 +95,7 @@ sealed interface DaemonEvent {
                         active = s.strOrNull("active"),
                         reason = s.strOrNull("reason"),
                         srcPkg = s.strOrNull("src_pkg"),
+                        scenario = s.strOrNull("scenario"),
                     ),
                 )
             }

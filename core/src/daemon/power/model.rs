@@ -53,6 +53,9 @@ pub struct PowerSample {
     pub pkg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Read-only scenario label from `daemon/observer` (additive v3).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
 }
 
 impl PowerSample {
@@ -62,6 +65,7 @@ impl PowerSample {
         screen_on: bool,
         pkg: Option<String>,
         profile: Option<String>,
+        scenario: Option<String>,
     ) -> Self {
         PowerSample {
             t_ms,
@@ -69,6 +73,7 @@ impl PowerSample {
             screen_on,
             pkg,
             profile,
+            scenario,
         }
     }
 }
@@ -94,6 +99,10 @@ pub struct PowerBucket {
     pub pkg: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// Dominant usage scenario label (`daemon/observer`, additive v3);
+    /// legacy rows omit it and deserialize as `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<String>,
     /// Optional segment bounds/energy for newer rows; legacy rows omit them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_ms: Option<u64>,

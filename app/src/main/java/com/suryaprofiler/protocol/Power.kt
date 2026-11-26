@@ -36,6 +36,8 @@ data class PowerSample(
     val screenOn: Boolean,
     val pkg: String?,
     val profile: String?,
+    /** Read-only scenario label (additive v3; null on older daemons). */
+    val scenario: String? = null,
 )
 
 data class PowerBucket(
@@ -52,6 +54,8 @@ data class PowerBucket(
     val samples: Int,
     val pkg: String?,
     val profile: String?,
+    /** Dominant usage scenario label (additive v3; null on legacy rows). */
+    val scenario: String? = null,
     val startMs: Long? = null,
     val endMs: Long? = null,
     val energyMwh: Double? = null,
@@ -129,6 +133,7 @@ object PowerParse {
             screenOn = screenOn,
             pkg = o.strOrNull("pkg"),
             profile = o.strOrNull("profile"),
+            scenario = o.strOrNull("scenario"),
         )
     }
 
@@ -162,6 +167,7 @@ object PowerParse {
             samples = samples,
             pkg = o.strOrNull("pkg"),
             profile = o.strOrNull("profile"),
+            scenario = o.strOrNull("scenario"),
             startMs = startMs,
             endMs = endMs,
             energyMwh = o.optionalDouble("energy_mwh"),

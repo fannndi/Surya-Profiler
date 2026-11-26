@@ -153,6 +153,7 @@ the catalog guard.
 | `src/engine/apply/` | apply/restore/verify + atomic store |
 | `src/daemon/` | arbiter, worker, watchers, bridge, settings, env, stats, power |
 | `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history |
+| `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection) |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |

@@ -13,6 +13,7 @@
 //! - `watcher.rs`       logcat foreground stream + dumpsys peek/probe
 //! - `env.rs`           environment sampler thread (read-only telemetry)
 //! - `power/`           fast battery/charger sampler + power history
+//! - `observer/`        read-only scenario observer (labels power telemetry)
 //! - `stats.rs`         transition history (bounded, persisted)
 //! - `publisher.rs`     stdout JSON-lines writer thread
 //! - `instance.rs`      PID-file single-writer guard
@@ -32,6 +33,7 @@ mod env;
 mod evaluate;
 mod freq_audit;
 mod instance;
+mod observer;
 mod power;
 mod proto;
 mod publisher;
@@ -95,6 +97,8 @@ enum Msg {
         active: bool,
         other: Option<String>,
         started: Instant,
+        /// Enriched scenario observation (screen-on probes only).
+        scene: Option<observer::Observation>,
     },
     /// Wake/unlock seed from the daemon's own peek.
     /// `unlock` always re-evaluates; `peek` (stream-down fallback) only
@@ -137,6 +141,12 @@ struct Runtime {
     stats: Stats,
     /// Power usage ring + all-time peaks (read-only telemetry).
     power: power::PowerHistory,
+    /// Latest scenario observation (read-only `daemon/observer`).
+    scene_obs: observer::Observation,
+    /// Current usage scenario label (read-only classification).
+    scenario: observer::Scenario,
+    /// Floor regime at the last observation (diagnostics).
+    floor_regime: Option<observer::FloorRegime>,
     /// The Power screen is open: forward live samples.
     power_watch: bool,
     /// Screen state shared with the power sampler thread (cadence switch).
