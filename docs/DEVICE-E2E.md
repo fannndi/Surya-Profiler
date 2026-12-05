@@ -214,6 +214,30 @@ Prerequisite: the pinned build (`V14.0.2.0.SJGIDXM`) and stock hashes in
 - [ ] Decide whether the remaining 12.4% high (one 60 s grace per re-apply)
       justifies an opt-in aggressive 3 s mode or an idle max cap.
 
+## Adaptive QoS release (0.17.0)
+
+- [x] `qos_release=true` + `qos_release_adaptive=true`, service ON, Balance,
+      screen on/unlocked, launcher foreground; DevCheck force-stopped.
+- [x] 210 × 2 s over 7 min: floor low 100%; `time_in_state` delta policy0
+      88.1% at 576 MHz (1.1% 1248, 5.4% 1708), policy6 98.8% at 652 (0.1%
+      979, 0.4% 1939).
+- [x] Five-minute summaries: 96% of 62 samples then 100% of 57, both with
+      `adaptive 3 s quiet`.
+- [x] 16× `yes` contention: PSI `some avg10` 38.3%, floor stays high; after
+      the load stops and PSI <5, the daemon releases with `load1` still 2.23.
+- [x] `insight uid` returns the top 30 UIDs and the little/big frequency mix.
+- [x] `trace qos --seconds 10` captures the root `perf@2.2-servic` writer
+      (8 events: 1804/2304 launch, 1248/979 re-apply) and the daemon
+      `surya-prof` (4 releases to 576/652); `<...>` comms resolve via
+      `/proc/<pid>/comm`.
+- [x] Safe mode still passes the host E2E (60 s unchanged) and the 0.16
+      device evidence.
+- [ ] Physical tap: tap/scroll keeps the floor, then 3–6 s after the last
+      touch it releases. `adb input` does not increment the hardware
+      `NVT-ts` IRQ; the adaptive state machine is unit-tested and the host
+      E2E covers the quiet/PSI gates, but the hardware tap needs a human.
+- [ ] Re-check on a stock 4.14.190 kernel (the audit device is 4.14.206).
+
 ## Reboot (optional)
 
 - [ ] Service ON survives reboot; boot receiver starts the daemon.

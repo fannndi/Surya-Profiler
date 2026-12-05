@@ -2040,3 +2040,63 @@ with `qos_release=true`.
 - 347 Rust unit tests (3 new), 29 daemon E2E (the QoS E2E now re-applies the
   same MIUI hint and asserts a second release), 66 Kotlin JVM;
   fmt/clippy/architecture/asset lockstep clean.
+
+## 0.17.0 adaptive QoS release, PSI, UID residency, trace — 2026-12-06
+
+Device: POCO X3 NFC, MIUI 14 `V14.0.2.0.SJGIDXM`, custom kernel
+`4.14.206-perf-gff0e679cff6e`, APatch. No reboot; service left ON with
+`qos_release=true` and `qos_release_adaptive=true`.
+
+### Adaptive idle sample
+
+- Launcher foreground, DevCheck force-stopped; 210 × 2 s over 7.0 min:
+  floor low **100%** (210/210), no high sample, no transition; load
+  0.35–1.20.
+- `time_in_state` delta (485.6 s CPU per policy): policy0 **88.1%** at
+  576000, 1.1% at 1248000, 5.4% at 1708800; policy6 **98.8%** at 652800,
+  0.1% at 979200, 0.4% at 1939200.
+- Five-minute summaries:
+  `floor low 96% of 62 samples (2 writes, adaptive 3 s quiet)` then
+  `floor low 100% of 57 samples (0 writes, adaptive 3 s quiet)`.
+- The instantaneous `scaling_cur_freq` read 1708800 for 138/210 low samples
+  (the adb `cat`/shell wakes the little cluster); residency is the reliable
+  metric.
+
+### Contention / PSI
+
+- 16× `yes` for 10 s: PSI CPU `some avg10` **38.32%**, load1 4.18, floor
+  stayed at 1248000/979200 (no release).
+- After the threads stopped the PSI decayed; the daemon released at
+  18:30:10 with PSI 0.76 and `load1` still **2.23** — the adaptive path
+  skips the lagging 1-minute load guard, the PSI is the gate.
+- The 8× `yes` run before the load-skip change showed the old `load1` guard
+  delaying the release; 0.17.0 skips it only when both adaptive signals are
+  live.
+
+### Per-UID residency
+
+- `surya-prof insight uid` returned 30 rows; UID 1000 (system) 498167
+  ticks, top 576000 20.7%; UID 0 219107, top 576000 33.3%; Facebook 10164
+  89850, top 1939200 17.6%; WhatsApp 10186 88731, top 2304000 14.0%; Maps
+  10176 63884, top 1248000 29.4%; DevCheck 10156 47020, top 576000 35.1%.
+- Shared UID 1000 maps to one of its packages (`com.miui.powerkeeper`); the
+  UID is the reliable identity.
+
+### Trace writer attribution
+
+- `surya-prof trace qos --seconds 10` while launching Settings captured 12
+  events, 8 transitions, high 4286 ms / low 3436 ms.
+- **Root QTI perf HAL** `perf@2.2-servic` (PID 1081) wrote 8 events:
+  1804800/2304000 (launch boost) then 1248000/979200 (re-apply).
+- **Daemon** `surya-prof` (PID 22303) wrote 4 releases to 576000/652800
+  after the adaptive quiet; the trace resolved `<...>` task headers through
+  `/proc/<pid>/comm`.
+- A second run with a manual floor write captured only the daemon release
+  (`surya-prof`, 2 events) because no CLI write event was in that window;
+  the launch run is the definitive writer evidence.
+
+### Host
+
+- 371 Rust unit tests (adaptive state, IRQ/PSI parsers, UID residency,
+  trace parser, proptest fuzzers), 30 daemon E2E, 66 Kotlin JVM;
+  fmt/clippy/architecture/asset lockstep clean.

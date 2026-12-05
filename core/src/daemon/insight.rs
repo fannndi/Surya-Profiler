@@ -7,8 +7,8 @@
 
 use crate::engine::env::default_root;
 use crate::engine::insight::{
-    battery, batterystats, cpufreq, cpunow, BatteryHealthSnapshot, CpuNowSnapshot, CpufreqSnapshot,
-    TopDrainSnapshot, WakeupSnapshot,
+    battery, batterystats, cpufreq, cpunow, uid, BatteryHealthSnapshot, CpuNowSnapshot,
+    CpufreqSnapshot, TopDrainSnapshot, UidSnapshot, WakeupSnapshot,
 };
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ pub enum InsightPayload {
     TopDrain(TopDrainSnapshot),
     CpuNow(CpuNowSnapshot),
     Cpufreq(CpufreqSnapshot),
+    Uid(UidSnapshot),
     Battery(BatteryHealthSnapshot),
     Error { kind: String, message: String },
 }
@@ -46,6 +47,7 @@ pub fn cli(kind: &str, mark: bool, state_dir: &Path) -> serde_json::Value {
         InsightPayload::TopDrain(v) => serde_json::to_value(v),
         InsightPayload::CpuNow(v) => serde_json::to_value(v),
         InsightPayload::Cpufreq(v) => serde_json::to_value(v),
+        InsightPayload::Uid(v) => serde_json::to_value(v),
         InsightPayload::Battery(v) => serde_json::to_value(v),
         InsightPayload::Error { kind, message } => Ok(serde_json::json!({
             "error": message,
@@ -88,6 +90,7 @@ fn run(kind: &str, mark: bool, state_dir: &Path) -> InsightPayload {
         "topdrain" => InsightPayload::TopDrain(top_drain()),
         "cpunow" => InsightPayload::CpuNow(cpu_now()),
         "cpufreq" => InsightPayload::Cpufreq(cpufreq::read(&default_root())),
+        "uid" => InsightPayload::Uid(uid_residency()),
         "battery" => match dumpsys(&["battery"]) {
             Some(text) => InsightPayload::Battery(battery::parse(&text)),
             None => InsightPayload::Error {
@@ -195,6 +198,16 @@ fn cpu_now() -> CpuNowSnapshot {
         .unwrap_or(2_000u64)
         .clamp(100, 10_000);
     cpunow::sample(&root, Duration::from_millis(ms), &map)
+}
+
+fn uid_residency() -> UidSnapshot {
+    let mut snapshot = uid::read(&default_root());
+    let map = package_map();
+    for row in &mut snapshot.rows {
+        row.package = map.get(&row.uid).cloned();
+    }
+    snapshot.rows.truncate(uid::MAX_ROWS);
+    snapshot
 }
 
 fn package_map() -> std::collections::BTreeMap<u32, String> {

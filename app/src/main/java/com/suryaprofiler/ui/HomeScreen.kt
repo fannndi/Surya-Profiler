@@ -89,6 +89,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 onFreqFloorAudit = vm::onFreqFloorAudit,
                 qosRelease = state.qosRelease,
                 onQosRelease = vm::onQosRelease,
+                qosReleaseAdaptive = state.qosReleaseAdaptive,
+                onQosReleaseAdaptive = vm::onQosReleaseAdaptive,
                 threadAffinity = state.threadAffinity,
                 onThreadAffinity = vm::onThreadAffinity,
                 displayScale = state.displayScale,

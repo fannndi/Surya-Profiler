@@ -34,6 +34,7 @@ mod env;
 mod evaluate;
 mod freq_audit;
 mod hibernate;
+mod input;
 pub mod insight;
 mod instance;
 mod observer;
@@ -177,7 +178,8 @@ struct Runtime {
     apply_backoff_until: Option<Instant>,
     /// Freq floor audit state (external floor drift detection).
     floor_audit: freq_audit::FloorAudit,
-    /// Opt-in stale MIUI `cpu_min_freq` release state.
+    /// Opt-in stale MIUI `cpu_min_freq` release state (episode, backoff,
+    /// rolling stats and the adaptive touch quiet window).
     qos_release: qos_release::QosRelease,
     /// Temperature / screen-off drain threshold state.
     alerts: alerts::AlertState,

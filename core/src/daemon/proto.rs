@@ -13,7 +13,8 @@ use crate::daemon::power::{PowerBucket, PowerSample, PowerSnapshot};
 use crate::daemon::stats::StatEntry;
 use crate::engine::env::EnvSnapshot;
 use crate::engine::insight::{
-    BatteryHealthSnapshot, CpuNowSnapshot, CpufreqSnapshot, TopDrainSnapshot, WakeupSnapshot,
+    BatteryHealthSnapshot, CpuNowSnapshot, CpufreqSnapshot, TopDrainSnapshot, UidSnapshot,
+    WakeupSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -116,6 +117,8 @@ pub enum Event {
     CpuNow { snapshot: Box<CpuNowSnapshot> },
     /// `time_in_state` CPU frequency residency (read-only, on demand).
     Cpufreq { snapshot: Box<CpufreqSnapshot> },
+    /// `/proc/uid_time_in_state` per-UID frequency residency (on demand).
+    Uid { snapshot: Box<UidSnapshot> },
     /// `dumpsys battery` health snapshot (read-only, on demand).
     Battery {
         snapshot: Box<BatteryHealthSnapshot>,

@@ -83,6 +83,11 @@ class DynamicProfileConfig private constructor(context: Context) {
         get() = _qosRelease.value
         set(v) { put { it.put("qos_release", v) } }
 
+    private val _qosReleaseAdaptive = MutableStateFlow(false)
+    val qosReleaseAdaptiveFlow: StateFlow<Boolean> = _qosReleaseAdaptive
+    var qosReleaseAdaptive: Boolean
+        get() = _qosReleaseAdaptive.value
+        set(v) { put { it.put("qos_release_adaptive", v) } }
     /** Opt-in thread placement for apps mapped to Game. */
     private val _threadAffinity = MutableStateFlow(false)
     val threadAffinityFlow: StateFlow<Boolean> = _threadAffinity
@@ -236,6 +241,7 @@ class DynamicProfileConfig private constructor(context: Context) {
         _restorePending.value = cfg.restorePending
         _freqFloorAudit.value = cfg.freqFloorAudit
         _qosRelease.value = cfg.qosRelease
+        _qosReleaseAdaptive.value = cfg.qosReleaseAdaptive
         _threadAffinity.value = cfg.threadAffinity
         _appDownscale.value = cfg.appDownscale
         _displayScale.value = cfg.displayScale

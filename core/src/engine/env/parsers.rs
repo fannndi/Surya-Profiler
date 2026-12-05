@@ -42,6 +42,19 @@ pub fn parse_gpu_busy(raw: &str) -> Option<u8> {
     first.parse::<i64>().ok().map(|v| v.clamp(0, 100) as u8)
 }
 
+/// `/proc/pressure/cpu`: `some avg10=0.34 avg60=... avg300=... total=...`
+/// -> `Some(0.34)`. The `full` line (undefined for CPU) is ignored; values
+/// are clamped to 0..=100 and malformed text stays absent.
+pub fn parse_psi_some_avg10(raw: &str) -> Option<f32> {
+    let line = raw
+        .lines()
+        .find(|l| l.split_whitespace().next() == Some("some"))?;
+    let value = line
+        .split_whitespace()
+        .find_map(|t| t.strip_prefix("avg10="))?;
+    value.parse::<f32>().ok().map(|v| v.clamp(0.0, 100.0))
+}
+
 /// First whitespace token as signed integer (thermal sconfig/temp_state).
 pub fn first_i32(raw: &str) -> Option<i32> {
     raw.split_whitespace().next()?.parse::<i32>().ok()

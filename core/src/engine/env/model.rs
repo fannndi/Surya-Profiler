@@ -16,6 +16,10 @@ pub struct EnvSnapshot {
     pub gpu_temp_c: Option<f32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub gpu_busy_pct: Option<u8>,
+    /// PSI CPU pressure (`some avg10`, percent, 0..100). Read-only; absent
+    /// when the kernel has no `CONFIG_PSI`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub psi_cpu_some: Option<f32>,
     /// Panel frame rate from the read-only `measured_fps` node (DRM CRTC).
     /// Read-only telemetry: SuryaProfiler never writes it.
     #[serde(skip_serializing_if = "Option::is_none")]

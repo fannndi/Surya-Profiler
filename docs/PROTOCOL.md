@@ -11,6 +11,9 @@ Protocol version: **4** (`hello.version`); v3 renamed `bypass_*` to
 the read-only `insight` command/events, the `alert` event and
 `animation_ok` in `restored`. 0.14.0 adds the `cpufreq` insight kind/event
 and the optional `diag` floor/OPP fields; both are additive v4 fields.
+0.17.0 adds the `uid` insight kind/event, `env.psi_cpu_some`, and the
+`qos_release_adaptive` config (all additive v4). `trace qos` is a
+root-only CLI diagnostic, not a daemon protocol command.
 Kotlin constants: `DaemonCommands.PROTOCOL_VERSION`.
 
 ## Commands
@@ -30,7 +33,7 @@ Kotlin constants: `DaemonCommands.PROTOCOL_VERSION`.
 | `stats` | — | transition history + watchdog totals |
 | `power` | `watch: bool`, `window_s?: u64` | power snapshot; `watch=true` also starts live `power_live` samples (default window 24 h, clamped 10 min–7 d) |
 | `power_clear` | — | clear power history + all-time peaks, then reply with an empty snapshot |
-| `insight` | `kind: "wakeups"\|"topdrain"\|"cpunow"\|"cpufreq"\|"battery"`, `mark?: bool` | on-demand read-only snapshot; `mark=true` saves the wakeup baseline instead |
+| `insight` | `kind: "wakeups"\|"topdrain"\|"cpunow"\|"cpufreq"\|"uid"\|"battery"`, `mark?: bool` | on-demand read-only snapshot; `mark=true` saves the wakeup baseline instead |
 
 `set_base` is rejected while a restore is in progress or the service is
 disabled. `restore` closes the bridge gate immediately.
@@ -48,6 +51,7 @@ disabled. `restore` closes the bridge gate immediately.
 | `top_drain` | `snapshot` | `dumpsys batterystats` power/wake-lock rows (`source`, `unit`, `since`, `total`, `rows`) |
 | `cpu_now` | `snapshot` | ~2 s `/proc` CPU sample (`elapsed_ms`, `rows`) |
 | `cpufreq` | `snapshot` | `time_in_state` residency (`little`/`big`: `at_floor_pct`, `states[]`) |
+| `uid` | `snapshot` | `/proc/uid_time_in_state` per-UID residency (`rows[]`: `uid`, `package?`, `total_ticks`, `little`/`big` states) |
 | `battery` | `snapshot` | `dumpsys battery` health (`health`, `level`, `temp_c`, `voltage_v`, …) |
 | `alert` | `kind`, `title`, `body`, `notify` | temperature/drain threshold; the app posts the notification when `notify` is true |
 | `power` | `snapshot` | reply to `power`/`power_clear` (`window_s`, `live`, `current_bucket`, `history`, `peaks`) |
@@ -165,9 +169,14 @@ change invalidates the mark. `top_drain` parses `dumpsys batterystats
 --charged` (`Estimated power use (mAh)`, fallback `All partial wake locks`);
 `cpu_now` samples `/proc/<pid>/{stat,status}` over ~2 s; `cpufreq` reads
 `policy{0,6}/stats/time_in_state` plus the policy floor/current nodes and
-reports per-frequency percentages and `at_floor_pct`; `battery` parses
-`dumpsys battery`. The app owns the notification; `alert.notify=false` is an
-informational line (for example a cleared temperature warning).
+reports per-frequency percentages and `at_floor_pct`; `uid` reads
+`/proc/uid_time_in_state` (10 little + 14 big columns), splits at the policy
+frequency tables, and reports the top 30 UIDs with the little/big mix and
+the most-used frequency; UID→package names come from
+`cmd package list packages -U` (a shared UID carries one of its packages);
+`battery` parses `dumpsys battery`. The app owns the notification;
+`alert.notify=false` is an informational line (for example a cleared
+temperature warning).
 
 ## Diagnostics payload
 
@@ -192,6 +201,7 @@ and `affinity_threads` for the opt-in thread placement.
 | `rnd_input_suspend` | false | R&D: suspend charger input while the service runs |
 | `freq_floor_audit` | true | re-assert the profile CPU floor when an external writer pins it high (yields to MIUI performance mode; backs off 30 s→300 s when a re-assert does not stick) |
 | `qos_release` | false | experimental: after a stale `msm_performance.cpu_min_freq` hold (60 s unchanged, idle/browse/locked, no Game/video/camera/phone/split, low load) write only that node to zero. Never `cpu_max_freq`/`sched_boost`/`cpu_boost` |
+| `qos_release_adaptive` | false | with `qos_release` on: release after 3 s of touchscreen quiet (`NVT-ts` IRQ sum) + PSI CPU `some avg10 < 5`; a recent touch or contention keeps the floor; the 1-minute `load1` guard is skipped only when both signals are live |
 | `thread_affinity` | false | opt-in Game thread placement: pin Unity/Unreal main+render threads while a Game-mapped app is foreground; restore on leave/screen-off/lock/Service OFF |
 | `app_downscale` | `{}` | per-app render scale (`cmd game downscale`), canonical `0.3`–`0.9`; prior captured/restored |
 | `display_scale` | `"off"` | optional system-wide 20:9 preset: `80`, `75`, `70`, `hd`, `hd-compact`, `60`, `50`; exact `wm size`/density restored on Service OFF |

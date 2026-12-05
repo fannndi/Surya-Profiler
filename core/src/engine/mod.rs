@@ -27,6 +27,7 @@ pub mod profile;
 pub mod readback;
 pub mod thermal_log;
 pub mod thermal_scenario;
+pub mod trace;
 pub mod validate;
 
 #[cfg(test)]

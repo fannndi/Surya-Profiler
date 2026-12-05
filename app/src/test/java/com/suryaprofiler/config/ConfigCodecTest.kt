@@ -15,6 +15,7 @@ class ConfigCodecTest {
         assertTrue(cfg.customThermal)
         assertTrue(cfg.freqFloorAudit)
         assertFalse(cfg.qosRelease)
+        assertFalse(cfg.qosReleaseAdaptive)
         assertFalse(cfg.threadAffinity)
         assertEquals(null, cfg.logLevel)
         assertEquals(ProfileId.BALANCE, cfg.baseProfile)
@@ -54,6 +55,7 @@ class ConfigCodecTest {
             restorePending = true,
             freqFloorAudit = false,
             qosRelease = true,
+            qosReleaseAdaptive = true,
             threadAffinity = true,
             appDownscale = mapOf("com.p" to "0.65"),
             displayScale = "hd",
@@ -65,6 +67,7 @@ class ConfigCodecTest {
         assertTrue(ConfigCodec.decode(json).restorePending)
         assertFalse(ConfigCodec.decode(json).freqFloorAudit)
         assertTrue(ConfigCodec.decode(json).qosRelease)
+        assertTrue(ConfigCodec.decode(json).qosReleaseAdaptive)
         assertTrue(ConfigCodec.decode(json).threadAffinity)
         assertEquals(mapOf("com.p" to "0.65"), ConfigCodec.decode(json).appDownscale)
         assertEquals("hd", ConfigCodec.decode(json).displayScale)

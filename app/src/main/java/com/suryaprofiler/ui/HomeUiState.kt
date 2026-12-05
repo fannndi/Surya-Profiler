@@ -38,6 +38,8 @@ data class HomeUiState(
     val freqFloorAudit: Boolean = true,
     /** Experimental: release a stale MIUI msm_performance CPU floor. */
     val qosRelease: Boolean = false,
+    /** Adaptive release: 3 s touch quiet + low PSI instead of the 60 s grace. */
+    val qosReleaseAdaptive: Boolean = false,
     /** Opt-in thread placement for apps mapped to Game. */
     val threadAffinity: Boolean = false,
     /** Global display preset (`off`, `hd`, `80`, ...). */

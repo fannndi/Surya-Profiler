@@ -1,6 +1,7 @@
 //! Environment sampler tests.
 
 use super::*;
+use proptest::prelude::*;
 
 fn tmpdir(tag: &str) -> PathBuf {
     let mut d = std::env::temp_dir();
@@ -339,4 +340,35 @@ fn zone_discovery_falls_back_in_priority_order() {
     assert_eq!(s.cpu_temp_c, Some(39.9), "cpu-0-0-usr beats pm6150-tz");
     assert_eq!(s.gpu_temp_c, None, "no gpu zone -> absent");
     let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn psi_some_avg10_parses_and_clamps() {
+    let raw = "some avg10=0.34 avg60=0.31 avg300=0.66 total=909924035\n\
+               full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
+    assert_eq!(parse_psi_some_avg10(raw), Some(0.34));
+    assert_eq!(
+        parse_psi_some_avg10("some avg10=140 avg60=0 total=0"),
+        Some(100.0)
+    );
+    assert_eq!(parse_psi_some_avg10("full avg10=0.00 total=0"), None);
+    assert_eq!(parse_psi_some_avg10("not a psi file"), None);
+}
+
+#[test]
+fn sampler_reads_psi_cpu_some() {
+    let root = tmpdir("psi");
+    let path = root.join("proc/pressure/cpu");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "some avg10=1.25 avg60=0.50 avg300=0.40 total=1\n").unwrap();
+    let s = Sampler::new(&root).sample();
+    assert_eq!(s.psi_cpu_some, Some(1.25));
+    let _ = fs::remove_dir_all(&root);
+}
+
+proptest! {
+    #[test]
+    fn psi_parser_never_panics(text in ".*") {
+        let _ = parse_psi_some_avg10(&text);
+    }
 }

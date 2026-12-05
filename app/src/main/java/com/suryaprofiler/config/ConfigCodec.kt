@@ -18,6 +18,8 @@ data class AppConfig(
     val freqFloorAudit: Boolean = true,
     /** Experimental: release a stale MIUI msm_performance CPU floor. */
     val qosRelease: Boolean = false,
+    /** Adaptive release: 3 s touch quiet + low PSI instead of the 60 s grace. */
+    val qosReleaseAdaptive: Boolean = false,
     /** Opt-in thread placement for apps mapped to Game (default off). */
     val threadAffinity: Boolean = false,
     /** Per-app render scale (`cmd game downscale`); canonical ratio strings. */
@@ -91,6 +93,7 @@ object ConfigCodec {
             restorePending = json.optBoolean("restore_pending", false),
             freqFloorAudit = json.optBoolean("freq_floor_audit", true),
             qosRelease = json.optBoolean("qos_release", false),
+            qosReleaseAdaptive = json.optBoolean("qos_release_adaptive", false),
             threadAffinity = json.optBoolean("thread_affinity", false),
             appDownscale = json.optJSONObject("app_downscale")?.let { obj ->
                 buildMap {
@@ -149,6 +152,7 @@ object ConfigCodec {
         .put("restore_pending", config.restorePending)
         .put("freq_floor_audit", config.freqFloorAudit)
         .put("qos_release", config.qosRelease)
+        .put("qos_release_adaptive", config.qosReleaseAdaptive)
         .put("thread_affinity", config.threadAffinity)
         .put("app_downscale", JSONObject().also { out ->
             for ((pkg, ratio) in config.appDownscale) out.put(pkg, ratio)

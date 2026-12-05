@@ -62,6 +62,11 @@ internal fun HomeViewModel.onQosRelease(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.qosRelease = v }
 }
 
+/** Adaptive stale QoS release: touch/PSI-gated, pure config write. */
+internal fun HomeViewModel.onQosReleaseAdaptive(v: Boolean) {
+    viewModelScope.launch(Dispatchers.IO) { config.qosReleaseAdaptive = v }
+}
+
 /** Opt-in thread placement: pure config write, daemon picks it up. */
 internal fun HomeViewModel.onThreadAffinity(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.threadAffinity = v }

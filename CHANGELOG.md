@@ -4,6 +4,75 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.17.0 — 2026-12-06 (adaptive QoS release, PSI, per-UID insight, trace)
+
+### Adaptive stale QoS release
+
+- **New opt-in `qos_release_adaptive`** (default OFF; Settings → Advanced,
+  under the existing `qos_release` toggle). With both on, the daemon writes
+  `msm_performance.cpu_min_freq=0` when:
+  - the touchscreen has been quiet for **3 s** (`NVT-ts` IRQ sum from
+    `/proc/interrupts`, read-only), and
+  - PSI CPU `some avg10` is **< 5 %** (`/proc/pressure/cpu`), and
+  - the existing screen/profile/scenario guards pass.
+  A recent touch or a contended CPU keeps MIUI's boost; the floor value may
+  change freely (touch, not value age, is the adaptive gate).
+- **Load guard:** with both adaptive signals live, the lagging 1-minute
+  `load1` guard is skipped; the safe mode and the adaptive fallback (missing
+  touch/PSI) keep `load1 < 1.5`.
+- The safe 60 s mode remains the default. The five-minute summary names the
+  mode (`adaptive 3 s quiet`). Toggle/restore resets the touch window too.
+- Only `cpu_min_freq` is written; `cpu_max_freq`, `sched_boost`, `cpu_boost`
+  and thermal remain untouched.
+
+### PSI telemetry
+
+- `EnvSnapshot.psi_cpu_some` (read-only) from `/proc/pressure/cpu`; absent
+  without `CONFIG_PSI`.
+
+### Per-UID frequency residency
+
+- **`surya-prof insight uid`** parses `/proc/uid_time_in_state` (little +
+  big clusters), maps UIDs through `cmd package list packages -U`, and
+  returns the top 30 UIDs with their per-frequency mix and top frequency.
+  Read-only, on demand; the shared-UID package label is one of its packages.
+
+### Trace diagnostic
+
+- **`surya-prof trace qos --seconds N`** creates an isolated
+  `instances/surya-qos-<pid>` tracefs session, enables
+  `power:cpu_frequency_limits` (+ `cpu_frequency`), snapshots `trace`, and
+  attributes each floor write to its PID/comm (resolving tracefs `<...>`
+  through `/proc/<pid>/comm`). It reports writers, the high/low timeline and
+  transitions, then removes the instance. No kprobes/function tracer/debugfs
+  are required; nothing outside the instance is written.
+
+### Verification
+
+- **371 Rust unit tests** (adaptive state, touch/PSI parsers, UID residency,
+  trace parser, proptest fuzzers), **30 daemon E2E**, **66 Kotlin JVM**;
+  fmt/clippy/architecture/asset lockstep clean.
+- **Device E2E 2026-12-06** (surya, MIUI 14, custom 4.14.206, launcher):
+  - 7-minute idle sample: floor low **100 %** (210/210); `time_in_state`
+    delta policy0 **88.1 %** at 576 MHz (1.1 % at 1248, 5.4 % at 1708),
+    policy6 **98.8 %** at 652 MHz (0.1 % at 979, 0.4 % at 1939). The
+    five-minute summaries were 96 % then 100 % low, with
+    `adaptive 3 s quiet` in the line.
+  - 16-thread `yes` contention: PSI `some avg10` rose to **38.3 %** and the
+    floor stayed high; after the threads stopped and PSI fell below 5, the
+    daemon released at 18:30:10 with `load1` still **2.23** (the adaptive
+    path skips it).
+  - `trace qos` captured the **root QTI perf HAL**
+    `perf@2.2-servic` (PID 1081, 8 events: launch 1804/2304 and re-apply
+    1248/979) and the daemon `surya-prof` (PID 22303, 4 events: releases to
+    576/652), high 4286 ms / low 3436 ms / 8 transitions. This is the
+    definitive writer attribution the kprobe-less kernel could not give.
+  - `insight uid` returned the top UIDs (system 1000, root 0, Facebook,
+    WhatsApp, Maps, DevCheck, GMS, ...) with the little/big split; DevCheck
+    at 10156 was 35.1 % at 576 MHz.
+  - No reboot; service left ON with `qos_release=true`,
+    `qos_release_adaptive=true`.
+
 ## 0.16.0 — 2026-12-06 (QoS release reliability + duty-cycle telemetry)
 
 ### Stale QoS release hardening

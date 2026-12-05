@@ -12,7 +12,120 @@ fn obs(ext: (u32, u32), desired: (u32, u32), allowed: bool) -> Observe {
         external: Some(ext),
         desired,
         allowed,
+        quiet: None,
+        psi_cpu_some: None,
     }
+}
+
+fn obs_adaptive(ext: (u32, u32), desired: (u32, u32), quiet: Duration, psi: f32) -> Observe {
+    Observe {
+        external: Some(ext),
+        desired,
+        allowed: true,
+        quiet: Some(quiet),
+        psi_cpu_some: Some(psi),
+    }
+}
+
+#[test]
+fn adaptive_releases_after_quiet_and_low_psi() {
+    let mut q = QosRelease::with_adaptive(
+        Duration::from_millis(1),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+    );
+    assert!(q.set_adaptive(true));
+    let high = (1_248_000, 979_200);
+    let desired = (576_000, 652_800);
+    let t0 = Instant::now();
+    assert_eq!(
+        q.observe(obs_adaptive(high, desired, Duration::from_secs(2), 0.3), t0),
+        Action::None,
+        "a touch 2 s ago keeps MIUI's boost"
+    );
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(3), 0.3),
+            t0 + Duration::from_millis(2)
+        ),
+        Action::Release,
+        "3 s of quiet + low PSI releases without the 60 s safe grace"
+    );
+}
+
+#[test]
+fn adaptive_recent_touch_wins_even_after_a_long_high_floor() {
+    let mut q = QosRelease::with_adaptive(
+        Duration::from_millis(1),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+    );
+    q.set_adaptive(true);
+    let high = (1_248_000, 979_200);
+    let desired = (576_000, 652_800);
+    let t0 = Instant::now();
+    assert_eq!(
+        q.observe(obs_adaptive(high, desired, Duration::from_secs(2), 0.3), t0),
+        Action::None
+    );
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(2), 0.3),
+            t0 + Duration::from_secs(61)
+        ),
+        Action::None,
+        "the touch, not the value age, is the adaptive gate"
+    );
+}
+
+#[test]
+fn adaptive_high_psi_keeps_the_floor() {
+    let mut q = QosRelease::with_adaptive(
+        Duration::from_millis(1),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+    );
+    q.set_adaptive(true);
+    let high = (1_248_000, 979_200);
+    let desired = (576_000, 652_800);
+    let t0 = Instant::now();
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(5), 20.0),
+            t0
+        ),
+        Action::None,
+        "a contended CPU keeps the floor even when the touch is quiet"
+    );
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(5), 0.3),
+            t0 + Duration::from_millis(2)
+        ),
+        Action::Release
+    );
+}
+
+#[test]
+fn adaptive_missing_signals_fall_back_to_the_safe_grace() {
+    let mut q = QosRelease::with_adaptive(
+        Duration::from_millis(1),
+        Duration::from_millis(5),
+        Duration::from_secs(3),
+    );
+    q.set_adaptive(true);
+    let high = (1_248_000, 979_200);
+    let desired = (576_000, 652_800);
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::None
+    );
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::Release,
+        "without the touch/PSI signals the safe 60 s path still works"
+    );
 }
 
 #[test]
@@ -165,6 +278,32 @@ fn reset_clears_a_stale_window_and_backoff() {
         q.observe(obs(high, desired, true), Instant::now()),
         Action::None,
         "a high observation after reset starts a fresh grace"
+    );
+}
+
+#[test]
+fn touch_changes_restart_the_quiet_window() {
+    let mut q = QosRelease::with(Duration::from_millis(1), Duration::from_secs(60));
+    let t0 = Instant::now();
+    q.observe_touch(Some(10), t0);
+    assert_eq!(q.quiet(t0), Some(Duration::ZERO));
+    q.observe_touch(Some(10), t0 + Duration::from_secs(2));
+    assert_eq!(
+        q.quiet(t0 + Duration::from_secs(3)),
+        Some(Duration::from_secs(3)),
+        "an unchanged counter does not restart the window"
+    );
+    q.observe_touch(Some(11), t0 + Duration::from_secs(2));
+    assert_eq!(
+        q.quiet(t0 + Duration::from_secs(3)),
+        Some(Duration::from_secs(1)),
+        "a changed counter restarts the window"
+    );
+    q.observe_touch(None, t0 + Duration::from_secs(4));
+    assert_eq!(
+        q.quiet(t0 + Duration::from_secs(5)),
+        None,
+        "a missing signal disables the adaptive path"
     );
 }
 

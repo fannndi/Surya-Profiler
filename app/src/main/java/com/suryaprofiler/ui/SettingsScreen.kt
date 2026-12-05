@@ -53,6 +53,8 @@ fun SettingsScreen(
     onFreqFloorAudit: (Boolean) -> Unit,
     qosRelease: Boolean,
     onQosRelease: (Boolean) -> Unit,
+    qosReleaseAdaptive: Boolean,
+    onQosReleaseAdaptive: (Boolean) -> Unit,
     threadAffinity: Boolean,
     onThreadAffinity: (Boolean) -> Unit,
     displayScale: String,
@@ -218,7 +220,12 @@ fun SettingsScreen(
                             onCheckedChange = onFreqFloorAudit,
                         )
                     }
-                    QosReleaseRow(qosRelease, onQosRelease)
+                    QosReleaseRow(
+                        qosRelease,
+                        qosReleaseAdaptive,
+                        onQosRelease,
+                        onQosReleaseAdaptive,
+                    )
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Thread placement", style = MaterialTheme.typography.bodyMedium)

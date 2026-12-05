@@ -2,16 +2,21 @@
 //!
 //! MIUI's per-CPU `msm_performance.cpu_min_freq` is a soft QoS notifier
 //! (`perf_adjust_notify()` -> `cpufreq_verify_within_limits()`), not a hard
-//! lock. It is normally written by the perf HAL on screen-on/wake and can
-//! remain at 1612800/1843200 long after the boost window even while the
-//! device is idle. The kernel source is in
-//! `drivers/soc/qcom/msm_performance.c` on the audit kernel.
+//! lock. It is normally written by the root QTI perf HAL on screen-on/wake
+//! and can remain high long after the boost window even while the device is
+//! idle. The kernel source is in `drivers/soc/qcom/msm_performance.c` on the
+//! audit kernel.
 //!
 //! This module is the *only* place allowed to write that node. It writes
-//! `cpu_min_freq` only, to zero, after the value has been high and unchanged
-//! for a grace period. It never touches `cpu_max_freq`, `sched_boost`,
-//! `cpu_boost` or thermal. The normal catalog guard still rejects
-//! `msm_performance` for every profile.
+//! `cpu_min_freq` only, to zero, after either:
+//! - **safe mode**: the value has been high and unchanged for 60 s; or
+//! - **adaptive mode**: the floor is high, the touchscreen has been quiet
+//!   for 3 s, and PSI CPU pressure is low. A recent touch keeps MIUI's boost;
+//!   the value may change freely (touch, not the value, is the gate).
+//!
+//! It never touches `cpu_max_freq`, `sched_boost`, `cpu_boost` or thermal.
+//! The normal catalog guard still rejects `msm_performance` for every
+//! profile.
 //!
 //! The driver rejects a string with a trailing space (`EINVAL`), so
 //! [`RELEASE_VALUE`] must stay exactly eight `cpu:0` pairs without one.
@@ -24,6 +29,10 @@ pub const MSM_MIN_PATH: &str = "/sys/module/msm_performance/parameters/cpu_min_f
 /// All CPUs at zero; no trailing space (the driver returns EINVAL for one).
 pub const RELEASE_VALUE: &str = "0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0";
 
+/// Adaptive-release PSI ceiling (percent): above this the CPU is contended,
+/// so MIUI's floor is left alone until pressure drops.
+pub const PSI_RELEASE_MAX: f32 = 5.0;
+
 /// One observation fed to the state machine.
 pub struct Observe {
     /// Live `msm_performance.cpu_min_freq` per-policy values (kHz).
@@ -32,12 +41,17 @@ pub struct Observe {
     pub desired: (u32, u32),
     /// Screen/unlock/profile/scenario/load guards passed.
     pub allowed: bool,
+    /// Time since the last touchscreen IRQ change. `None` when the input
+    /// signal is unavailable (adaptive mode falls back to the safe grace).
+    pub quiet: Option<Duration>,
+    /// Live PSI CPU `some avg10`. `None` when PSI is unavailable.
+    pub psi_cpu_some: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     None,
-    /// The floor has been high and unchanged for the grace period.
+    /// The floor is stale (safe grace elapsed, or adaptive quiet + low PSI).
     Release,
 }
 
@@ -53,37 +67,90 @@ pub struct QosStats {
 
 pub struct QosRelease {
     interval: Duration,
+    safe_interval: Duration,
+    adaptive_interval: Duration,
     grace: Duration,
+    quiet: Duration,
+    adaptive: bool,
     last_run: Option<Instant>,
     last_ext: Option<(u32, u32)>,
     high_since: Option<Instant>,
     next_release: Option<Instant>,
     stats: QosStats,
     stats_since: Option<Instant>,
+    /// Last touchscreen IRQ count/time for adaptive mode. `None` until the
+    /// first read; `last_touch = None` means the signal is unavailable.
+    touch_count: Option<u64>,
+    last_touch: Option<Instant>,
 }
 
 impl QosRelease {
     pub fn new() -> Self {
-        Self::with(
+        Self::with_intervals(
             env_ms("SURYAPROFILER_QOS_RELEASE_INTERVAL_MS", 15_000),
+            env_ms("SURYAPROFILER_QOS_RELEASE_ADAPTIVE_INTERVAL_MS", 3_000),
             env_ms("SURYAPROFILER_QOS_RELEASE_GRACE_MS", 60_000),
+            env_ms("SURYAPROFILER_QOS_RELEASE_QUIET_MS", 3_000),
         )
     }
 
+    /// Safe-mode constructor (both adaptive and safe cadences = `interval`).
+    #[cfg(test)]
     pub fn with(interval: Duration, grace: Duration) -> Self {
+        Self::with_intervals(interval, interval, grace, Duration::from_secs(3))
+    }
+
+    /// Adaptive-capable constructor for tests and the host E2E.
+    #[cfg(test)]
+    pub fn with_adaptive(interval: Duration, grace: Duration, quiet: Duration) -> Self {
+        Self::with_intervals(interval, interval, grace, quiet)
+    }
+
+    fn with_intervals(
+        safe_interval: Duration,
+        adaptive_interval: Duration,
+        grace: Duration,
+        quiet: Duration,
+    ) -> Self {
         QosRelease {
-            interval,
+            interval: safe_interval,
+            safe_interval,
+            adaptive_interval,
             grace,
+            quiet,
+            adaptive: false,
             last_run: None,
             last_ext: None,
             high_since: None,
             next_release: None,
             stats: QosStats::default(),
             stats_since: None,
+            touch_count: None,
+            last_touch: None,
         }
     }
 
-    /// Rate gate: at most one observation per `interval`.
+    /// Switch modes. Returns true when the mode changed (the caller should
+    /// restart the touch quiet timer); a switch resets the episode/backoff.
+    pub fn set_adaptive(&mut self, adaptive: bool) -> bool {
+        if self.adaptive == adaptive {
+            return false;
+        }
+        self.adaptive = adaptive;
+        self.interval = if adaptive {
+            self.adaptive_interval
+        } else {
+            self.safe_interval
+        };
+        self.reset();
+        true
+    }
+
+    pub fn adaptive(&self) -> bool {
+        self.adaptive
+    }
+
+    /// Rate gate: at most one observation per current `interval`.
     pub fn due(&mut self, now: Instant) -> bool {
         if self
             .last_run
@@ -116,6 +183,22 @@ impl QosRelease {
             self.next_release = None;
             return Action::None;
         }
+        if self.adaptive {
+            // A recent touch keeps MIUI's boost; a contended CPU keeps it
+            // too. Both are soft gates: the next tick re-checks without
+            // resetting the episode.
+            if let (Some(quiet), Some(psi)) = (o.quiet, o.psi_cpu_some) {
+                if psi >= PSI_RELEASE_MAX || quiet < self.quiet {
+                    return Action::None;
+                }
+                if self.next_release.is_some_and(|t| now < t) {
+                    return Action::None;
+                }
+                return Action::Release;
+            }
+            // Input or PSI unavailable: fall through to the safe grace
+            // rather than releasing blindly.
+        }
         if self.last_ext != Some(ext) {
             // A new boost value (wake/launch or a re-apply) restarts the
             // grace; a changed value is by definition not stale. Keep a
@@ -138,8 +221,8 @@ impl QosRelease {
     }
 
     /// Result of the write. A failed release backs off for five minutes; a
-    /// successful one resets the episode (a later MIUI re-apply starts a new
-    /// stale window and is released again after the grace).
+    /// successful accepted write resets the episode (a later MIUI re-apply
+    /// is released again after the grace/quiet window).
     pub fn note_result(&mut self, ok: bool, now: Instant) {
         self.high_since = None;
         self.last_ext = None;
@@ -151,9 +234,20 @@ impl QosRelease {
         }
     }
 
-    /// Grace in whole seconds (used by the five-minute operator summary).
+    /// Safe grace in whole seconds (used by the five-minute summary).
     pub fn grace_secs(&self) -> u64 {
         self.grace.as_secs()
+    }
+
+    /// Time since the last touchscreen IRQ change; `None` without a signal.
+    /// The touch state itself lives in the child `input` impl.
+    pub fn quiet(&self, now: Instant) -> Option<Duration> {
+        self.last_touch.map(|t| now.duration_since(t))
+    }
+
+    /// Adaptive quiet window in whole seconds.
+    pub fn quiet_secs(&self) -> u64 {
+        self.quiet.as_secs()
     }
 
     /// Five-minute duty-cycle summary. Returns `None` before the window
@@ -181,6 +275,8 @@ impl QosRelease {
         self.next_release = None;
         self.stats = QosStats::default();
         self.stats_since = None;
+        self.touch_count = None;
+        self.last_touch = None;
     }
 
     fn reset_episode(&mut self) {
@@ -189,28 +285,10 @@ impl QosRelease {
     }
 }
 
-fn env_ms(name: &str, default_ms: u64) -> Duration {
-    Duration::from_millis(
-        std::env::var(name)
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(default_ms)
-            .clamp(100, 600_000),
-    )
-}
-
-/// The one deliberate exception to the `msm_performance` write ban. The path
-/// and value are constants; there is no caller-controlled input.
-pub fn write_release() -> Result<(), String> {
-    crate::engine::probe::write(MSM_MIN_PATH, RELEASE_VALUE)
-}
-
-/// Live `load1` from `/proc/loadavg` (read-only). `None` on a host fixture
-/// without the node; the other guards still apply there.
-pub fn load1() -> Option<f32> {
-    crate::engine::probe::read("/proc/loadavg")
-        .and_then(|s| s.split_whitespace().next()?.parse().ok())
-}
+mod input;
+mod io;
+use io::env_ms;
+pub use io::{load1, psi_cpu_some, write_release};
 
 mod runtime;
 

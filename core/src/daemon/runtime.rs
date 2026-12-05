@@ -148,6 +148,11 @@ impl Runtime {
                     snapshot: Box::new(snapshot),
                 });
             }
+            InsightPayload::Uid(snapshot) => {
+                self.publisher.emit(&Event::Uid {
+                    snapshot: Box::new(snapshot),
+                });
+            }
             InsightPayload::Battery(snapshot) => {
                 self.publisher.emit(&Event::Battery {
                     snapshot: Box::new(snapshot),

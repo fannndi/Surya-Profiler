@@ -13,7 +13,7 @@ assumption re-audited on:
 
 ## Status
 
-- Rust engine + daemon: **347 unit tests + 29 daemon E2E pass**, clippy/fmt clean.
+- Rust engine + daemon: **371 unit tests + 30 daemon E2E pass**, clippy/fmt clean.
 - Android app: **66 JVM tests**, builds (`app-debug.apk`) and is device-tested.
 - 0.15.0 stale-QoS release (**device-verified 2026-12-05**): with the opt-in
   `qos_release` switch on, the real daemon released an unchanged high
@@ -23,6 +23,15 @@ assumption re-audited on:
   `cpu_boost` and thermal are untouched. Default OFF; the audit device left
   it ON. 0.14.0 floors/caps/wake fixes remain in place. The audit device runs
   a custom 4.14.206 kernel; re-verify the 4.14.190 evidence on stock.
+- 0.17.0 adaptive QoS release + PSI + per-UID insight + trace
+  (**device-verified 2026-12-06**): with `qos_release_adaptive=true`, the
+  daemon releases the MIUI floor to zero after 3 s of touchscreen quiet and
+  PSI CPU `some avg10 < 5`, while a recent touch or a contended CPU keeps
+  it. A 7-minute idle sample measured floor low **100 %** (policy0 88.1 % at
+  576 MHz, policy6 98.8 % at 652 MHz); a 16-thread contention test kept the
+  floor until PSI fell below 5, then released with `load1` still 2.23.
+  `insight uid` (per-UID frequency mix) and `trace qos` (tracefs writer
+  attribution: the root `perf@2.2-servic` HAL and the daemon) are read-only.
 - 0.16.0 QoS-release reliability + telemetry (**device-verified 2026-12-06**):
   a perf-HAL re-apply after an accepted write no longer arms the five-minute
   backoff (only a real write error does), and the daemon logs a five-minute
@@ -52,7 +61,7 @@ assumption re-audited on:
 |---|---|
 | Device Profile | 3 cards: Power Save, Balance, Game. Tap = apply + become the universal base. |
 | Sleep | Hidden screen-off profile after a 10 s grace period; `powersave` at the 576/652 kHz floor. |
-| CPU floor | Every profile declares both per-policy floors. The engine stages its floor underneath MIUI's QoS, restores a cap clamped up to the boost, and reasserts a stale floor after the QoS releases. An opt-in experimental switch also releases a stale `msm_performance.cpu_min_freq` hold to zero after 60 s idle (only that node; off by default, skipped for Game/video/camera/phone/split). |
+| CPU floor | Every profile declares both per-policy floors. The engine stages its floor underneath MIUI's QoS, restores a cap clamped up to the boost, and reasserts a stale floor after the QoS releases. An opt-in experimental switch releases a stale `msm_performance.cpu_min_freq` hold to zero after 60 s idle; the adaptive sub-switch cuts that to 3 s of touch quiet + low PSI (only that node; off by default, skipped for Game/video/camera/phone/split). |
 | Apps Profile | Map an app to Default / Power Save / Balance / Game while it is in front. |
 | Dynamic Profile | ON = a mapped app overrides the base while it is in front; any unmapped app (including the launcher and Surya Profiler) returns to the base. OFF = base only. |
 | Thread placement | Opt-in (default OFF): while a Game-mapped app is in front, pins the Unity/Unreal main+render threads to the gold cores; restores the captured affinity on leave, screen off, lock and Service OFF. |
@@ -65,7 +74,7 @@ assumption re-audited on:
 | R&D | One global `input_suspend` switch in Settings → Advanced; auto-released on Service OFF. |
 | Custom thermal | Active Device Profile selects a custom encrypted `mi_thermald` config (balance/game/powersave/sleep). The map is generated from the vendor map plus private `sconfig` 60–63; stock MIUI is the fallback. |
 | MIUI thermal awareness | Decodes PowerKeeper scenario IDs/offsets, shows MIUI performance mode, and yields to camera/phone/ARVR/performance while keeping custom thermal for video/game/benchmark. |
-| Diagnostics | Read-only daemon/env/thermal/history/log, MIUI `sconfig`, scenario, profile/live/MIUI CPU floors, lowest OPP, caps, cooling states, takeover state and the newest `mi_thermald` throttle events. |
+| Diagnostics | Read-only daemon/env/thermal/history/log, MIUI `sconfig`, scenario, profile/live/MIUI CPU floors, lowest OPP, caps, cooling states, takeover state, per-UID frequency residency (`insight uid`) and the newest `mi_thermald` throttle events. |
 | Power usage | Read-only live charging/usage (mA, battery-side W, voltage, temperature, charger input when exposed), 3 s/30 s sampling, 1-minute history chart (1h/6h/24h), charge sessions, all-time peaks, per-profile and per-app averages. Daemon-owned JSONL history; no charge control. |
 | Battery insight | On-demand read-only wake sources (kernel counters + mark baseline), top battery use (`dumpsys batterystats`, wake-lock fallback), CPU use now (2 s `/proc` sample), CPU frequency residency (`time_in_state`), battery health (`dumpsys battery`) and temperature/screen-off drain alerts. Nothing is written. |
 | Battery care | Opt-in temperature warning and drain alert, captured animation-scale hold, selected-app hibernation after screen-off (`am kill`/`force-stop`, protected/foreground/charging skipped) and a screen-off Wi-Fi keeper that only restores a Wi-Fi the user had on. |

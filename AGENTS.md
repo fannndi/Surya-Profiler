@@ -48,9 +48,15 @@ the catalog guard.
    `sched_boost`, or any `cpu_boost` parameter other than `input_boost_freq`.
    The only `msm_performance` write allowed is the **opt-in** `qos_release`
    path (`core/src/daemon/qos_release.rs`): `cpu_min_freq` only, to zero,
-   after the floor has been high and unchanged for 60 s while the screen is
-   on and the device is idle/browsing/locked, with no Game/video/camera/
-   phone/split scenario and low load. It never touches `cpu_max_freq`,
+   after either the floor has been high and unchanged for 60 s (safe mode)
+   or the touchscreen has been quiet for 3 s with PSI CPU `some avg10 < 5`
+   (opt-in adaptive mode), while the screen is on and the device is
+   idle/browsing/locked, with no Game/video/camera/phone/split scenario and
+   low load. Adaptive mode reads only the `NVT-ts` IRQ sum from
+   `/proc/interrupts` and `/proc/pressure/cpu`; it never opens or grabs
+   `/dev/input`. With both signals live it skips the lagging 1-minute
+   `load1` guard; the safe mode and the adaptive fallback keep
+   `load1 < 1.5`. It never touches `cpu_max_freq`,
    `sched_boost`, `cpu_boost` or thermal; the normal catalog guard still
    rejects `msm_performance` for every profile. The kernel source shows the
    node is a soft notifier (`perf_adjust_notify()` ->
@@ -223,7 +229,7 @@ the catalog guard.
 | `src/engine/apply/` | apply/restore/verify + atomic store |
 | `src/daemon/` | arbiter, worker, watchers, bridge, settings, env, stats, power |
 | `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history |
-| `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / battery-health parsers |
+| `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / per-UID `uid_time_in_state` / battery-health parsers |
 | `src/daemon/insight.rs` | on-demand insight jobs + wakeup mark baseline |
 | `src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
 | `src/daemon/hibernate.rs` | opt-in background-app hibernation |
@@ -232,7 +238,9 @@ the catalog guard.
 | `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection; screen-on repair only after the MIUI QoS is released) |
-| `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (default off; only `cpu_min_freq=0`; five-minute duty-cycle summary) |
+| `src/daemon/input.rs` | read-only `NVT-ts` touchscreen IRQ counter (adaptive QoS quiet window) |
+| `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (safe 60 s or adaptive 3 s quiet + PSI; only `cpu_min_freq=0`; five-minute duty-cycle summary) |
+| `src/engine/trace/qos.rs` | on-demand tracefs `cpu_frequency_limits` capture + floor-writer attribution |
 | `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
 | `src/daemon/bridge/holds/dev_options.rs` | per-app developer-options/adb hold state |
@@ -334,7 +342,9 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_AUDIT_INTERVAL_MS` | 15000 ms freq floor audit sampling cadence |
 | `SURYAPROFILER_AUDIT_GRACE_MS` | 30000 ms how long a high floor persists before the audit acts |
 | `SURYAPROFILER_QOS_RELEASE_INTERVAL_MS` | 15000 ms opt-in stale QoS sampling cadence |
+| `SURYAPROFILER_QOS_RELEASE_ADAPTIVE_INTERVAL_MS` | 3000 ms adaptive QoS sampling cadence |
 | `SURYAPROFILER_QOS_RELEASE_GRACE_MS` | 60000 ms how long `msm_performance.cpu_min_freq` must stay high/unchanged before release |
+| `SURYAPROFILER_QOS_RELEASE_QUIET_MS` | 3000 ms touchscreen quiet window for the adaptive release |
 | `SURYAPROFILER_POWER_SAMPLE_MS` | 3000 ms power sampler cadence while screen-on |
 | `SURYAPROFILER_POWER_SAMPLE_OFF_MS` | 30000 ms power sampler cadence while screen-off |
 | `SURYAPROFILER_POWER_BUCKET_MS` | 60000 ms power history bucket width |
@@ -417,6 +427,20 @@ the next logged `floor low 100% of 20 samples (0 writes, 60 s grace)`. A
 re-applied floor was released again with no five-minute backoff. Service
 left ON; no reboot.
 
+0.17.0 (2026-12-06) added the adaptive release (`qos_release_adaptive`):
+3 s touchscreen quiet (`NVT-ts` IRQ sum) + PSI CPU `some avg10 < 5`, with
+the 1-minute `load1` guard skipped only when both signals are live. A
+7-minute launcher sample measured floor low 100% (210/210); `time_in_state`
+delta was 88.1% at 576 MHz / 1.1% at 1248 MHz (little) and 98.8% at
+652 MHz / 0.1% at 979 MHz (big). A 16-thread `yes` contention test held the
+floor at PSI 38.3% and released at 18:30:10 after PSI fell below 5 with
+`load1` still 2.23. `insight uid` and `trace qos` were exercised; the trace
+captured the root `perf@2.2-servic` HAL (8 events: 1804/2304 launch,
+1248/979 re-apply) and the daemon `surya-prof` (4 releases to 576/652),
+high 4286 ms / low 3436 ms / 8 transitions. A physical-tap test is still
+pending because `adb input` does not increment the hardware `NVT-ts` IRQ;
+the unit tests cover the quiet-window logic. Service left ON; no reboot.
+
 ## Known open items
 
 - Power usage is read-only and battery-side: while charging, W is net into
@@ -464,16 +488,19 @@ left ON; no reboot.
   `am_proc_start` pre-arm.
 - Stale QoS release is **opt-in and experimental** (default off): only
   `msm_performance.cpu_min_freq` is written (to zero), after 60 s of an
-  unchanged high floor in idle/browse/locked use; Game/video/camera/phone/
-  split and high load are skipped. The writer is the root QTI perf HAL, so
-  the node cannot be blocked; the daemon re-releases after the grace. A
-  7-minute idle sample measured 87.6% floor-low / 12.4% high (one 60 s
-  episode per re-apply); the 0.16.0 five-minute summary is the telemetry for
-  deciding whether the aggressive 3 s mode or an idle max cap is worth it.
+  unchanged high floor in idle/browse/locked use (safe), or after 3 s of
+  touchscreen quiet + PSI CPU `some avg10 < 5` (adaptive). Game/video/
+  camera/phone/split are skipped. The writer is the root QTI perf HAL, so
+  the node cannot be blocked; the daemon re-releases after the grace. The
+  adaptive 7-minute sample was 100% floor-low; a 16-thread contention test
+  kept the floor until PSI fell below 5. `trace qos` attributes writers via
+  tracefs `cpu_frequency_limits` (no kprobes needed); `insight uid` shows
+  the per-UID frequency mix (shared UIDs carry one of their package names).
+  A physical-tap test is pending (`adb input` does not trigger `NVT-ts`).
   The node is not in the stock snapshot, so Service OFF/reboot semantics are
   documented in `docs/OPEN-QUESTIONS.md`.
 - Battery insight + battery care (0.13 candidate) is **host-verified only**
-  (347 unit, 29 E2E, 66 Kotlin). Device E2E still needs the MIUI
+  (371 unit, 30 E2E, 66 Kotlin). Device E2E still needs the MIUI
   `dumpsys batterystats` shape, alert notifications, hibernation foreground
   detection and Wi-Fi keep. Design/matrix: `docs/BATTERY-INSIGHT.md`;
   checklist: `docs/DEVICE-E2E.md`. The daemon never samples insight on a

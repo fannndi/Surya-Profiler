@@ -32,6 +32,8 @@ struct Args {
     follow: bool,
     /// `log` only: minimum level to print.
     level: Option<String>,
+    /// `trace qos` only: capture length (default 30 s).
+    seconds: Option<u64>,
 }
 
 fn parse_args(argv: &[String]) -> Result<Args, String> {
@@ -45,6 +47,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut last: Option<usize> = None;
     let mut follow = false;
     let mut level: Option<String> = None;
+    let mut seconds: Option<u64> = None;
     let mut i = 0;
     while i < argv.len() {
         let a = &argv[i];
@@ -78,6 +81,11 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 let v = argv.get(i).ok_or("--level needs a value")?;
                 level = Some(v.clone());
             }
+            "--seconds" => {
+                i += 1;
+                let v = argv.get(i).ok_or("--seconds needs a value")?;
+                seconds = Some(v.parse().map_err(|_| "--seconds needs a number")?);
+            }
             "--help" | "-h" => {
                 return Err(String::new()); // usage, not an error
             }
@@ -105,34 +113,9 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         last,
         follow,
         level,
+        seconds,
     })
 }
-
-const USAGE: &str =
-    "usage: surya-prof <command> [--json] [--state-dir DIR] [--profiles FILE] [--config FILE]
-commands:
-  probe                 read device state (read-only)
-  profiles              list bundled/available profiles
-  plan <id>             validate a profile against the live device
-  apply <id>            snapshot + write + verify (root)
-  restore               write snapshot back + release all holds (root)
-  clean                 release saver/input-suspend/thermal holds (root)
-  verify <id>           check live values vs profile, detect drift
-  status                active profile, snapshot, framework evidence
-  insight <wakeups|topdrain|cpunow|battery> [--mark]
-                        read-only battery/heat snapshot (--mark = baseline)
-  debug env             read-only live freq/thermal report (floor drift)
-  log [--last N] [--follow] [--level LEVEL]  daemon log file (read-only)
-  serve                 stdio daemon (JSON-lines on stdin/stdout)
-  doctor [--fix-thermal]
-                        environment self-check; --fix-thermal also removes
-                        foreign thermal ships (root, daemon must be stopped)
-  thermal-clean         remove an orphaned Surya thermal takeover (root)
-  privacy <status|install|remove|apply|unapply>
-                        bind-mount patched jars from /data; never /system
-  catalog               dump the full parameter catalog as JSON
-  apply runs one automatic re-plan pass when a governor switch reveals
-                      previously hidden governor-specific nodes";
 
 fn is_root() -> bool {
     static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -162,7 +145,9 @@ fn require_root() -> Result<(), String> {
 
 mod commands;
 mod io;
+mod usage;
 use io::{err, out};
+pub(crate) use usage::USAGE;
 
 /// `surya-prof log [--last N] [--follow] [--level debug]` — print the
 /// daemon's log file (read-only; the newest rotation `.log.1` first).

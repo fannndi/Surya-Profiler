@@ -87,6 +87,11 @@ pub struct DaemonConfig {
     /// sched_boost, cpu_boost or thermal.
     #[serde(default)]
     pub qos_release: bool,
+    /// Adaptive QoS release (with `qos_release` on): release after 3 s of
+    /// touchscreen quiet and low PSI CPU pressure instead of the 60 s safe
+    /// grace. Default off; the safe mode stays the safe default.
+    #[serde(default)]
+    pub qos_release_adaptive: bool,
     /// Opt-in thread placement for apps mapped to Game (default off).
     /// Pins Unity/Unreal main+render threads to the gold cores and restores
     /// the captured affinity on release.
@@ -162,6 +167,7 @@ impl Default for DaemonConfig {
             rnd_input_suspend: false,
             freq_floor_audit: true,
             qos_release: false,
+            qos_release_adaptive: false,
             thread_affinity: false,
             app_downscale: BTreeMap::new(),
             display_scale: default_display_scale(),
@@ -194,6 +200,7 @@ impl DaemonConfig {
             custom_thermal: false,
             freq_floor_audit: false,
             qos_release: false,
+            qos_release_adaptive: false,
             ..DaemonConfig::default()
         }
     }

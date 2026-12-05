@@ -1,5 +1,6 @@
 package com.suryaprofiler.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,25 +10,54 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 
-/** Experimental stale MIUI `msm_performance` floor release row. */
+/** Experimental stale MIUI `msm_performance` floor release rows. */
 @Composable
-internal fun QosReleaseRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Release stale MIUI CPU floor (experimental)",
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Text(
-                "Writes only msm_performance.cpu_min_freq=0 after the floor has " +
-                    "been high and unchanged for 60 s while idle, browsing or locked. " +
-                    "Skipped for Game, video, camera, phone and split screen. MIUI may " +
-                    "re-apply it on wake.",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+internal fun QosReleaseRow(
+    checked: Boolean,
+    adaptive: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    onAdaptiveChange: (Boolean) -> Unit,
+) {
+    Column(
+        Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "Release stale MIUI CPU floor (experimental)",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "Writes only msm_performance.cpu_min_freq=0 after the floor has " +
+                        "been high for 60 s (safe) or 3 s after the last touch (adaptive) " +
+                        "while idle, browsing or locked. Skipped for Game, video, camera, " +
+                        "phone and split screen. MIUI may re-apply it on wake.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        if (checked) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Adaptive: release 3 s after the last touch",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Uses the touchscreen IRQ and PSI CPU pressure; keeps MIUI's " +
+                            "boost while you touch the screen or the CPU is busy. Falls " +
+                            "back to the 60 s safe grace if the signals are unavailable.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = adaptive, onCheckedChange = onAdaptiveChange)
+            }
+        }
     }
 }

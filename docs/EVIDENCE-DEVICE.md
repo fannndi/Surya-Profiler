@@ -934,3 +934,37 @@ Kernel source: `/home/fannndi/farewell_surya/drivers/soc/qcom/msm_performance.c`
 - **Logs:** the floor audit says `qos_release will clear it`; the release
   logs `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile
   balance)`; no five-minute backoff from a read-back race.
+
+---
+
+## 2026-12-06 — 0.17.0 adaptive QoS release, PSI, UID residency, trace
+
+- **Adaptive signals:** touchscreen IRQ line
+  `249: ... msmgpio-dc 9 Edge NVT-ts` (8 per-CPU columns) and
+  `/proc/pressure/cpu` (`some avg10`, `CONFIG_PSI=y`). The dx
+  `/dev/input/event1` is `NVTCapacitiveTouchScreen`; the daemon does not
+  open it, it only sums the hardware IRQ counter.
+- **7-min idle sample** (launcher, DevCheck force-stopped, load 0.35–1.20):
+  floor low 100% (210/210); `time_in_state` delta policy0 88.1% at 576000,
+  1.1% at 1248000, 5.4% at 1708800; policy6 98.8% at 652800, 0.1% at
+  979200, 0.4% at 1939200.
+- **Summary lines:** `floor low 96% of 62 samples (2 writes, adaptive 3 s
+  quiet)` and `floor low 100% of 57 samples (0 writes, adaptive 3 s quiet)`.
+- **PSI contention:** 16× `yes` for 10 s raised PSI `some avg10` to 38.32%
+  and kept the floor; after the PSI decayed the daemon released at 18:30:10
+  with PSI 0.76 and `load1` 2.23 (adaptive skips the 1-minute load guard).
+- **Per-UID:** `/proc/uid_time_in_state` has 10 little + 14 big frequency
+  columns; the top UIDs were 1000 (498167 ticks, 20.7% at 576000), 0
+  (219107, 33.3% at 576000), 10164 Facebook (89850, 17.6% at 1939200),
+  10186 WhatsApp (88731, 14.0% at 2304000), 10176 Maps (63884, 29.4% at
+  1248000) and 10156 DevCheck (47020, 35.1% at 576000). Shared UID labels
+  are one of the UID's packages.
+- **Tracefs:** static `power:cpu_frequency_limits` exposes `min_freq`,
+  `max_freq`, `cpu_id` and `common_pid`; `power:cpu_frequency` is also
+  available. `trace qos` created `instances/surya-qos-<pid>` and captured
+  the root `perf@2.2-servic` HAL (PID 1081, 8 events: 1804800/2304000 then
+  1248000/979200) and the daemon `surya-prof` (PID 22303, 4 releases to
+  576000/652800), high 4286 ms / low 3436 ms / 8 transitions.
+- **Kernel constraint:** `CONFIG_KPROBES is not set`,
+  `CONFIG_FUNCTION_TRACER is not set`, `CONFIG_DEBUG_FS is not set`;
+  tracefs static events are the only tracing route (no kprobe/eBPF).

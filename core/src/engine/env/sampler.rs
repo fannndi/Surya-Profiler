@@ -54,6 +54,7 @@ impl Sampler {
                 "sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
                 parse_gpu_busy,
             ),
+            psi_cpu_some: self.read_parse("proc/pressure/cpu", parse_psi_some_avg10),
             screen_fps: self
                 .read_parse("sys/class/drm/sde-crtc-0/measured_fps", parse_measured_fps),
             battery_current_ua: self

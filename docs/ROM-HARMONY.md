@@ -70,15 +70,20 @@ governor params, `/dev/cpu_dma_latency`, lpm_levels, process_reclaim,
 `vm/swap_ratio`, msm_performance, `sched_boost(_top_app)`, and the
 SPECIAL_NODE set (lock_max_cores, display_off, irq_balancer, …).
 
-**One opt-in exception (0.15.0):** `msm_performance.cpu_min_freq` may be
-written to zero by `daemon/qos_release.rs` after a stale 60 s high hold in
+**One opt-in exception (0.15.0/0.17.0):** `msm_performance.cpu_min_freq` may
+be written to zero by `daemon/qos_release.rs` after a stale 60 s high hold
+(safe) or 3 s of touchscreen quiet + PSI CPU `some avg10 < 5` (adaptive) in
 idle/browse/locked use (guards: no Game/video/camera/phone/split, low load).
-The normal catalog guard still rejects the node for profiles;
+The adaptive signals are read-only: the `NVT-ts` IRQ sum from
+`/proc/interrupts` and `/proc/pressure/cpu`; no `/dev/input` grab. The
+normal catalog guard still rejects the node for profiles;
 `cpu_max_freq`, `sched_boost`, `cpu_boost` and thermal are never written by
 this path. The floor's writer is the root QTI perf HAL
 (`vendor.qti.hardware.perf@2.2-service`), so the node cannot be blocked; the
-daemon re-releases `cpu_min_freq=0` after the stale grace. Evidence and
-driver source: `docs/EVIDENCE-DEVICE.md` (2026-12-05/06).
+daemon re-releases `cpu_min_freq=0` after the stale grace. The tracefs
+`cpu_frequency_limits` capture (`trace qos`) is a read-only diagnostic, not
+a tuning write. Evidence and driver source: `docs/EVIDENCE-DEVICE.md`
+(2026-12-05/06).
 
 ## Boost hint inventory (sdmmagpie, `perfboostsconfig.xml`)
 

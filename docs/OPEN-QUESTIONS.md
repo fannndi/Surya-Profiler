@@ -392,3 +392,37 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
 - **Service OFF/reboot semantics unchanged.** `cpu_min_freq` is not in the
   stock snapshot; Service OFF leaves it at 0 until MIUI/reboot. The module
   parameter resets on reboot.
+
+## 0.17.0 adaptive release follow-ups (2026-12-06)
+
+- **Physical tap test pending.** The adaptive gate uses the hardware
+  `NVT-ts` IRQ; `adb shell input tap/swipe` injects at the framework/uinput
+  level and does **not** increment that IRQ. The state machine is unit-tested
+  and the host E2E covers quiet/PSI, but the on-device tap/scroll release
+  needs a human touch. `sendevent` on `/dev/input/event1` would inject an
+  evdev event but still not the hardware IRQ.
+- **The 3 s quiet is sampled at the 3 s supervisor tick**, so the effective
+  release is ~3–6 s after the last touch (touch detected on the next tick,
+  release on the following one). The trace run observed a 0.85–1.3 s
+  release when the quiet window was already satisfied by an old touch.
+- **PSI threshold 5%** is a constant (`PSI_RELEASE_MAX`). 16× `yes` on
+  eight cores reaches ~38%; a light launch does not. If a future load
+  pattern sits near 5%, tune it or make it configurable.
+- **`load1` skipping:** with both touch and PSI live, the adaptive path
+  skips the lagging 1-minute load guard; safe mode and the adaptive
+  fallback keep `load1 < 1.5`. A heavy burst can therefore release once PSI
+  falls, while `load1` is still high.
+- **Per-UID labels:** `/proc/uid_time_in_state` is per UID, not per package;
+  shared UIDs (1000 system, 0 root, 10110 GMS) display one of their package
+  names. The UID is the reliable identity.
+- **Tracefs:** `trace qos` creates/removes an isolated instance; tracefs
+  prints `<...>` for some task headers, resolved through `/proc/<pid>/comm`
+  for live writers. No kprobes/function tracer/debugfs exist on this kernel.
+  If a future ROM denies tracefs writes to `u:r:magisk:s0`, the command
+  fails closed; `perfetto`/`atrace` remain the fallback.
+- **Safe mode unchanged:** `qos_release` without adaptive still waits 60 s
+  of an unchanged high floor and keeps the `load1 < 1.5` guard.
+- **Next experiment (0.18 candidate):** `core_ctl` active_cpus was 6 at
+  low load (`min 4/max 6`, busy thresholds 55/35; no writable `boost` node).
+  Do not tune it without a controlled A/B; the current UID/trace telemetry
+  is the input.

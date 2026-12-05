@@ -1,8 +1,8 @@
 //! Runtime glue for the opt-in stale MIUI QoS release.
 
-use super::{load1, write_release, Action, Observe};
+use super::{load1, psi_cpu_some, write_release, Action, Observe};
 use crate::daemon::observer::{self, Scenario};
-use crate::daemon::{freq_audit, DaemonConfig, Runtime};
+use crate::daemon::{freq_audit, input, DaemonConfig, Runtime};
 use std::time::Instant;
 
 impl Runtime {
@@ -15,6 +15,7 @@ impl Runtime {
             return;
         }
         let now = Instant::now();
+        self.qos_release.set_adaptive(cfg.qos_release_adaptive);
         if !self.qos_release.due(now) {
             return;
         }
@@ -25,12 +26,19 @@ impl Runtime {
             return;
         };
         let external = observer::read_floors().map(|f| (f.little_khz, f.big_khz));
-        let allowed = release_allowed(self, cfg, &active);
+        self.qos_release
+            .observe_touch(input::read_touch_count(), now);
+        let quiet = self.qos_release.quiet(now);
+        let psi = psi_cpu_some();
+        let adaptive_ready = cfg.qos_release_adaptive && quiet.is_some() && psi.is_some();
+        let allowed = release_allowed(self, cfg, &active, adaptive_ready);
         let action = self.qos_release.observe(
             Observe {
                 external,
                 desired: (desired.little_khz, desired.big_khz),
                 allowed,
+                quiet,
+                psi_cpu_some: psi,
             },
             now,
         );
@@ -44,19 +52,21 @@ impl Runtime {
                     // means the perf HAL re-applied its hint between our
                     // write and the read; that is not a failed write and must
                     // not arm the five-minute backoff. The next observation
-                    // starts a fresh grace and retries.
+                    // starts a fresh grace/quiet window and retries.
                     let after = observer::read_floors();
                     self.qos_release.note_result(true, now);
                     if after.is_some_and(|f| f.little_khz == 0 && f.big_khz == 0) {
                         self.log(&format!(
-                            "qos release: stale MIUI floor {before} kHz -> 0 (profile {active})"
+                            "qos release: stale MIUI floor {before} kHz -> 0 (profile {active}, {})",
+                            mode_label(&self.qos_release)
                         ));
                     } else {
                         let after = after
                             .map(|f| format!("{}/{}", f.little_khz, f.big_khz))
                             .unwrap_or_else(|| "?".into());
                         self.log(&format!(
-                            "qos release: write accepted but the floor is {after} kHz again; retrying after the grace"
+                            "qos release: write accepted but the floor is {after} kHz again; retrying after the {}",
+                            mode_label(&self.qos_release)
                         ));
                     }
                 }
@@ -69,18 +79,29 @@ impl Runtime {
         if let Some(s) = self.qos_release.summary(now) {
             let pct = s.low_samples * 100 / s.samples;
             self.log(&format!(
-                "qos release: floor low {pct}% of {} samples ({} writes, {} s grace)",
+                "qos release: floor low {pct}% of {} samples ({} writes, {})",
                 s.samples,
                 s.writes,
-                self.qos_release.grace_secs(),
+                mode_label(&self.qos_release)
             ));
         }
     }
 }
 
+fn mode_label(q: &super::QosRelease) -> String {
+    if q.adaptive() {
+        format!("adaptive {} s quiet", q.quiet_secs())
+    } else {
+        format!("{} s grace", q.grace_secs())
+    }
+}
+
 /// Screen/profile/scenario/load guards. A mapped Game app or a camera/phone
 /// scenario keeps MIUI's floor; only idle/browse-like use may release it.
-fn release_allowed(rt: &Runtime, cfg: &DaemonConfig, active: &str) -> bool {
+/// Adaptive mode with both signals adds the PSI and touch gates in `observe`
+/// and skips the lagging 1-minute load average; the safe mode (and the
+/// adaptive fallback) keeps `load1 < 1.5`.
+fn release_allowed(rt: &Runtime, cfg: &DaemonConfig, active: &str, adaptive_ready: bool) -> bool {
     if !rt.screen_on {
         return false;
     }
@@ -107,6 +128,12 @@ fn release_allowed(rt: &Runtime, cfg: &DaemonConfig, active: &str) -> bool {
             return false;
         }
     }
-    // A busy device gets the boost it asked for; release only when idle.
+    // With the live touch + PSI signals, the adaptive state machine gates the
+    // release directly; the 1-minute load average would otherwise keep the
+    // floor for up to a minute after a short burst. The safe mode (and the
+    // adaptive fallback when a signal is missing) keeps the load guard.
+    if adaptive_ready {
+        return true;
+    }
     !load1().is_some_and(|l| l >= 1.5)
 }

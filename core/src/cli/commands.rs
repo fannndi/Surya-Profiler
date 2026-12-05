@@ -152,6 +152,17 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
                 serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
             ))
         }
+        "trace" => {
+            require_root()?;
+            let kind = a.id.as_deref().unwrap_or("qos");
+            if kind != "qos" {
+                return Err(format!("unknown trace kind '{kind}' (only 'qos')"));
+            }
+            let seconds = a.seconds.unwrap_or(30).clamp(1, 300);
+            let report = surya_profiler_core::engine::trace::qos::capture(seconds)?;
+            let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+            Ok((0, json))
+        }
         "catalog" => {
             // Full parameter catalog (used by tools/owner-map-audit.sh and
             // for UI debugging): every writable key with tier + constraints.
