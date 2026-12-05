@@ -76,6 +76,13 @@ class DynamicProfileConfig private constructor(context: Context) {
         get() = _freqFloorAudit.value
         set(v) { put { it.put("freq_floor_audit", v) } }
 
+    /** Experimental: release a stale MIUI `msm_performance` CPU floor. */
+    private val _qosRelease = MutableStateFlow(false)
+    val qosReleaseFlow: StateFlow<Boolean> = _qosRelease
+    var qosRelease: Boolean
+        get() = _qosRelease.value
+        set(v) { put { it.put("qos_release", v) } }
+
     /** Opt-in thread placement for apps mapped to Game. */
     private val _threadAffinity = MutableStateFlow(false)
     val threadAffinityFlow: StateFlow<Boolean> = _threadAffinity
@@ -228,6 +235,7 @@ class DynamicProfileConfig private constructor(context: Context) {
         _rndInputSuspend.value = cfg.rndInputSuspend
         _restorePending.value = cfg.restorePending
         _freqFloorAudit.value = cfg.freqFloorAudit
+        _qosRelease.value = cfg.qosRelease
         _threadAffinity.value = cfg.threadAffinity
         _appDownscale.value = cfg.appDownscale
         _displayScale.value = cfg.displayScale

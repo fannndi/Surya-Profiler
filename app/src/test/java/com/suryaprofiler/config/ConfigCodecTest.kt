@@ -14,6 +14,7 @@ class ConfigCodecTest {
         assertTrue(cfg.dynamic)
         assertTrue(cfg.customThermal)
         assertTrue(cfg.freqFloorAudit)
+        assertFalse(cfg.qosRelease)
         assertFalse(cfg.threadAffinity)
         assertEquals(null, cfg.logLevel)
         assertEquals(ProfileId.BALANCE, cfg.baseProfile)
@@ -52,6 +53,7 @@ class ConfigCodecTest {
             rndInputSuspend = false,
             restorePending = true,
             freqFloorAudit = false,
+            qosRelease = true,
             threadAffinity = true,
             appDownscale = mapOf("com.p" to "0.65"),
             displayScale = "hd",
@@ -62,6 +64,7 @@ class ConfigCodecTest {
         assertEquals(ProfileId.GAME, ConfigCodec.decode(json).baseProfile)
         assertTrue(ConfigCodec.decode(json).restorePending)
         assertFalse(ConfigCodec.decode(json).freqFloorAudit)
+        assertTrue(ConfigCodec.decode(json).qosRelease)
         assertTrue(ConfigCodec.decode(json).threadAffinity)
         assertEquals(mapOf("com.p" to "0.65"), ConfigCodec.decode(json).appDownscale)
         assertEquals("hd", ConfigCodec.decode(json).displayScale)
@@ -73,6 +76,7 @@ class ConfigCodecTest {
         val json = ConfigCodec.encode(AppConfig())
         assertFalse("null log level must not become a string", json.has("log_level"))
         assertTrue(json.getBoolean("freq_floor_audit"))
+        assertFalse(json.getBoolean("qos_release"))
         assertFalse(json.getBoolean("thread_affinity"))
     }
 

@@ -40,6 +40,7 @@ mod observer;
 mod power;
 mod proto;
 mod publisher;
+mod qos_release;
 mod runtime;
 mod settings;
 mod stats;
@@ -176,6 +177,8 @@ struct Runtime {
     apply_backoff_until: Option<Instant>,
     /// Freq floor audit state (external floor drift detection).
     floor_audit: freq_audit::FloorAudit,
+    /// Opt-in stale MIUI `cpu_min_freq` release state.
+    qos_release: qos_release::QosRelease,
     /// Temperature / screen-off drain threshold state.
     alerts: alerts::AlertState,
     /// True from the service-off restore until exit/failed restore. Blocks

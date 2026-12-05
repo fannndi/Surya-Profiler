@@ -1,5 +1,4 @@
 //! Daemon startup, thread wiring, main loop and clean-exit restore.
-//!
 
 use super::*;
 
@@ -115,6 +114,7 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
         apply_failures: 0,
         apply_backoff_until: None,
         floor_audit: freq_audit::FloorAudit::new(),
+        qos_release: qos_release::QosRelease::new(),
         alerts: alerts::AlertState::default(),
         restoring: false,
         restored_complete: false,

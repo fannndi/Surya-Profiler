@@ -874,3 +874,30 @@ Tidak ada. Semua 95 path ada.
   `screen on`/`user_present`, not only on a foreground event).
 - Service OFF restored 18/18 keys, all holds OK, `sconfig=0`,
   `active=null`, stock caps `1804800/2304000`; no reboot.
+
+---
+
+## 2026-12-05 — 0.15.0 stale QoS release (kernel source + device)
+
+Kernel source: `/home/fannndi/farewell_surya/drivers/soc/qcom/msm_performance.c`
+(the audit kernel is the custom 4.14.206 build).
+
+- `set_cpu_min_freq()` stores `per_cpu(cpu_stats, cpu).min` and calls
+  `cpufreq_update_policy()`; `perf_adjust_notify()` calls
+  `cpufreq_verify_within_limits(policy, min, max)`. The node is a soft
+  notifier, not a hard lock.
+- Manual probe (root `u:r:magisk:s0`, node `0644`): writing
+  `0:0 … 7:0` dropped `scaling_min_freq` from 1612800/1843200 to
+  576000/652800 within 3 s, while `sched_boost` stayed 1. A write to the
+  profile floor (`576000/652800`) works too. A wake re-applied MIUI's
+  floor; a tap sometimes re-applied it after ~60 s.
+- The driver rejects a trailing space (`EINVAL`); `cat` includes one. The
+  writer must send exactly eight `cpu:0` pairs without it.
+- `cpu_max_freq` stayed at the stock/no-cap value; `sched_boost` is not the
+  cpufreq floor holder.
+- Real app 0.15.0 with `qos_release=true`: after the 60 s grace the daemon
+  logged `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile
+  balance)`; `cpu_min_freq` became all zero and `scaling_min_freq`
+  576000/652800. MIUI later re-applied the floor and the daemon released it
+  again. Only `cpu_min_freq` was written; no `cpu_max_freq`, `sched_boost`,
+  `cpu_boost` or thermal write. Service stayed ON; no reboot.

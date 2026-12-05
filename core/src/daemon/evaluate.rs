@@ -206,6 +206,8 @@ impl Runtime {
         }
         // Freq floor audit: rate-limits itself to ~15 s; cheap (2 file reads).
         self.freq_audit_tick();
+        // Opt-in stale MIUI QoS release (default off; rate-limits itself).
+        self.qos_release_tick();
         let wd_ms = watchdog_secs() * 1000;
         if wd_ms > 0 && self.config.get().enabled {
             self.watchdog_tick += 1;

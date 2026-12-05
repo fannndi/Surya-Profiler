@@ -191,6 +191,7 @@ and `affinity_threads` for the opt-in thread placement.
 | `app_map` | `{}` | package → profile (user profiles only) |
 | `rnd_input_suspend` | false | R&D: suspend charger input while the service runs |
 | `freq_floor_audit` | true | re-assert the profile CPU floor when an external writer pins it high (yields to MIUI performance mode; backs off 30 s→300 s when a re-assert does not stick) |
+| `qos_release` | false | experimental: after a stale `msm_performance.cpu_min_freq` hold (60 s unchanged, idle/browse/locked, no Game/video/camera/phone/split, low load) write only that node to zero. Never `cpu_max_freq`/`sched_boost`/`cpu_boost` |
 | `thread_affinity` | false | opt-in Game thread placement: pin Unity/Unreal main+render threads while a Game-mapped app is foreground; restore on leave/screen-off/lock/Service OFF |
 | `app_downscale` | `{}` | per-app render scale (`cmd game downscale`), canonical `0.3`–`0.9`; prior captured/restored |
 | `display_scale` | `"off"` | optional system-wide 20:9 preset: `80`, `75`, `70`, `hd`, `hd-compact`, `60`, `50`; exact `wm size`/density restored on Service OFF |

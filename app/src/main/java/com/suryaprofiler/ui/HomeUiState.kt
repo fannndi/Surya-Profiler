@@ -36,6 +36,8 @@ data class HomeUiState(
     val customThermal: Boolean = true,
     /** Freq floor audit sentinel (auto re-assert of a drifted CPU floor). */
     val freqFloorAudit: Boolean = true,
+    /** Experimental: release a stale MIUI msm_performance CPU floor. */
+    val qosRelease: Boolean = false,
     /** Opt-in thread placement for apps mapped to Game. */
     val threadAffinity: Boolean = false,
     /** Global display preset (`off`, `hd`, `80`, ...). */

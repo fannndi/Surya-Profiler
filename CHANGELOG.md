@@ -4,6 +4,40 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.15.0 — 2026-12-05 (opt-in stale QoS release)
+
+### Stale MIUI floor release
+
+- **Opt-in and default OFF.** New `qos_release` config + Settings → Advanced
+  toggle. The daemon releases a stale `msm_performance.cpu_min_freq` hold to
+  zero after 60 s of an unchanged high value. This is the *only*
+  `msm_performance` write in the project; `cpu_max_freq`, `sched_boost`,
+  `cpu_boost` and thermal are never touched.
+- **Guards:** screen on; active profile Power Save/Balance (not Game/Sleep);
+  idle/browse/locked scenario only; no Game-mapped foreground, video,
+  short-form, navigation, split/float, camera/phone/ARVR or MIUI performance
+  mode; `load1 < 1.5`. A failed write backs off 5 min; a new boost value
+  restarts the 60 s grace.
+- **Kernel evidence:** `msm_performance.c`'s `perf_adjust_notify()` is a soft
+  `cpufreq_verify_within_limits()` notifier. The manual probe showed a write
+  to zero drops `scaling_min_freq` immediately, while `sched_boost=1` does
+  not hold it. The driver rejects a trailing space (`EINVAL`); the writer
+  sends exactly `0:0 … 7:0` with no trailing space.
+- **Device E2E:** real app with `qos_release=true` logged
+  `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile balance)`.
+  `scaling_min_freq` fell to 576000/652800; MIUI re-applied the floor later
+  and the daemon released it again after the grace. Service remained ON; no
+  reboot.
+
+### Verification
+
+- **344 Rust unit tests, 29 daemon E2E, 66 Kotlin JVM tests**; fmt/clippy/
+  architecture/asset lockstep clean.
+- Device state after verification: app 0.15.0 / versionCode 15, service ON,
+  `qos_release=true`, active Balance, `cpu_min_freq=0`,
+  `scaling_min_freq=576000/652800`, `sched_boost` and `cpu_max_freq` not
+  written by the project.
+
 ## 0.14.0 — 2026-12-05 (per-profile CPU floors + wake audit)
 
 ### CPU floor lifecycle

@@ -180,6 +180,21 @@ Prerequisite: the pinned build (`V14.0.2.0.SJGIDXM`) and stock hashes in
       `1804800/2304000`, all holds OK.
 - [ ] Re-check on a stock 4.14.190 kernel (the audit device is 4.14.206).
 
+## Stale QoS release (0.15.0, opt-in)
+
+- [x] Enable Settings → Advanced → “Release stale MIUI CPU floor
+      (experimental)” (`qos_release=true`), service ON, active Balance.
+- [x] Wake/keep idle until `msm_performance.cpu_min_freq` has been high and
+      unchanged for 60 s → daemon logs `qos release: stale MIUI floor … -> 0`;
+      `scaling_min_freq` becomes 576000/652800.
+- [x] MIUI re-applies the floor later; the daemon releases it again after the
+      grace (bounded cycle, not a tight fight).
+- [x] Only `cpu_min_freq` is written: `sched_boost`, `cpu_max_freq`,
+      `cpu_boost` and thermal remain untouched.
+- [x] Game/video/camera/phone/split and `load1 ≥ 1.5` skip the release.
+- [x] Toggle OFF stops further writes; a reboot resets the module parameter.
+- [ ] Re-check on a stock 4.14.190 kernel (the audit device is 4.14.206).
+
 ## Reboot (optional)
 
 - [ ] Service ON survives reboot; boot receiver starts the daemon.

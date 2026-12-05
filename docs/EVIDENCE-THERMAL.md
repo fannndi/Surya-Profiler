@@ -1126,3 +1126,19 @@ four profiles (the advertised 300000 OPP is never selected on this build).
   `1017600/806400` on a warm device; the `powersave` floor follows the
   thermal cap, which is expected.
 - 0.14.0 device evidence is in `docs/HISTORY.md` (2026-12-05).
+
+---
+
+## 2026-12-05 — 0.15.0 opt-in stale QoS release
+
+MIUI's `msm_performance.cpu_min_freq` is a soft per-CPU floor
+(`perf_adjust_notify()` → `cpufreq_verify_within_limits()`). On this build it
+can remain at 1248000/1843200 long after the interaction boost and while the
+device is idle. 0.15.0 adds an **opt-in, default-off** `qos_release` path:
+after the floor has been high and unchanged for 60 s, with screen on,
+idle/browse/locked scenario, no Game/video/camera/phone/split, and low load,
+the daemon writes only `cpu_min_freq=0`. It never writes `cpu_max_freq`,
+`sched_boost`, `cpu_boost` or thermal. A failed write backs off 5 min; a new
+boost value restarts the grace. The normal catalog guard still rejects
+`msm_performance` for every profile. Device evidence: `docs/HISTORY.md`
+(2026-12-05).

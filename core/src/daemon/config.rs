@@ -81,6 +81,12 @@ pub struct DaemonConfig {
     /// re-assert does not stick).
     #[serde(default = "default_true")]
     pub freq_floor_audit: bool,
+    /// Experimental: after a stale MIUI `msm_performance.cpu_min_freq` hold
+    /// (default off), write only `cpu_min_freq` to zero so the active
+    /// profile's lower floor becomes effective. Never touches cpu_max_freq,
+    /// sched_boost, cpu_boost or thermal.
+    #[serde(default)]
+    pub qos_release: bool,
     /// Opt-in thread placement for apps mapped to Game (default off).
     /// Pins Unity/Unreal main+render threads to the gold cores and restores
     /// the captured affinity on release.
@@ -155,6 +161,7 @@ impl Default for DaemonConfig {
             app_map: BTreeMap::new(),
             rnd_input_suspend: false,
             freq_floor_audit: true,
+            qos_release: false,
             thread_affinity: false,
             app_downscale: BTreeMap::new(),
             display_scale: default_display_scale(),
@@ -186,6 +193,7 @@ impl DaemonConfig {
             dynamic: false,
             custom_thermal: false,
             freq_floor_audit: false,
+            qos_release: false,
             ..DaemonConfig::default()
         }
     }

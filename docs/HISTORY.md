@@ -1961,3 +1961,37 @@ performed; the service was left OFF with the stock pack restored.
 
 The audit device still runs the custom 4.14.206 kernel; the stock 4.14.190
 evidence remains the reference for OPP names and the MIUI floor tiers.
+
+## 0.15.0 stale MIUI QoS release — 2026-12-05
+
+Device: POCO X3 NFC, MIUI 14 `V14.0.2.0.SJGIDXM`, custom kernel
+`4.14.206-perf-gff0e679cff6e`, APatch. No reboot; the service was left ON
+with `qos_release=true` after verification.
+
+### Kernel / probe evidence
+
+- `drivers/soc/qcom/msm_performance.c` shows `set_cpu_min_freq()` updating
+  `per_cpu(cpu_stats, cpu).min` + `cpufreq_update_policy()`, and
+  `perf_adjust_notify()` calling `cpufreq_verify_within_limits()`. It is a
+  soft notifier, not a hard lock.
+- Writing `cpu_min_freq=0:0 … 7:0` as `u:r:magisk:s0` (node `0644`) dropped
+  `scaling_min_freq` from 1612800/1843200 to 576000/652800 within 3 s while
+  `sched_boost` stayed 1. Writing the profile floor also worked.
+- A wake re-applied MIUI's floor; a tap sometimes re-applied it after ~60 s.
+  The driver rejects a trailing space (`EINVAL`; `cat` output has one), so the
+  writer sends exactly eight `cpu:0` pairs with no trailing space.
+- `cpu_max_freq` remained the stock/no-cap value; `sched_boost` was not the
+  cpufreq floor holder.
+
+### Feature E2E
+
+- Real app 0.15.0 (`versionCode 15`), config `qos_release=true`, active
+  Balance. The daemon logged:
+  `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile balance)`.
+- After the 60 s grace: `msm_performance.cpu_min_freq` all zero;
+  `scaling_min_freq` 576000/652800; `schedutil`; `active=balance`.
+- MIUI re-applied the floor later (log `floor audit: MIUI holds ...`), and the
+  daemon released it again after the stale grace. Only `cpu_min_freq` was
+  written by the project.
+- Host: 344 Rust unit tests, 29 daemon E2E (new `daemon_qos_release`), 66
+  Kotlin JVM; fmt/clippy/architecture/asset lockstep clean.

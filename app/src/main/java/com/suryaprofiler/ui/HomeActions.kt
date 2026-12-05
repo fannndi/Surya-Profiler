@@ -57,6 +57,11 @@ internal fun HomeViewModel.onFreqFloorAudit(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.freqFloorAudit = v }
 }
 
+/** Experimental stale QoS release: pure config write, daemon owns the write. */
+internal fun HomeViewModel.onQosRelease(v: Boolean) {
+    viewModelScope.launch(Dispatchers.IO) { config.qosRelease = v }
+}
+
 /** Opt-in thread placement: pure config write, daemon picks it up. */
 internal fun HomeViewModel.onThreadAffinity(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.threadAffinity = v }

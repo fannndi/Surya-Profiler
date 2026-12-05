@@ -87,6 +87,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            config.qosReleaseFlow.collect { v ->
+                _state.update { it.copy(qosRelease = v) }
+            }
+        }
+        viewModelScope.launch {
             config.threadAffinityFlow.collect { v ->
                 _state.update { it.copy(threadAffinity = v) }
             }

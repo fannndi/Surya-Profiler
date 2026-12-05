@@ -70,6 +70,13 @@ governor params, `/dev/cpu_dma_latency`, lpm_levels, process_reclaim,
 `vm/swap_ratio`, msm_performance, `sched_boost(_top_app)`, and the
 SPECIAL_NODE set (lock_max_cores, display_off, irq_balancer, …).
 
+**One opt-in exception (0.15.0):** `msm_performance.cpu_min_freq` may be
+written to zero by `daemon/qos_release.rs` after a stale 60 s high hold in
+idle/browse/locked use (guards: no Game/video/camera/phone/split, low load).
+The normal catalog guard still rejects the node for profiles;
+`cpu_max_freq`, `sched_boost`, `cpu_boost` and thermal are never written by
+this path. Evidence and driver source: `docs/EVIDENCE-DEVICE.md` (2026-12-05).
+
 ## Boost hint inventory (sdmmagpie, `perfboostsconfig.xml`)
 
 Timeouts are the transient windows MIUI/QTI boosts run for — they explain

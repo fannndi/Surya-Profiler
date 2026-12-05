@@ -343,3 +343,26 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
   event, the rapid evaluates are coalesced by the worker.
 - **Battery insight/care device matrix** is still pending (separate 0.13
   checklist); 0.14.0 only adds the read-only `cpufreq` insight.
+
+## 0.15.0 stale QoS release follow-ups (2026-12-05)
+
+- **Opt-in and default OFF.** `qos_release=true` writes only
+  `msm_performance.cpu_min_freq=0` after 60 s of an unchanged high floor in
+  idle/browse/locked use. Game/video/camera/phone/split and high load are
+  skipped. The normal catalog guard still rejects the node.
+- **MIUI re-applies the floor on wake/some taps.** The daemon releases it
+  again after the grace; this is a bounded loop (one write per 60 s
+  episode), not a tight fight. A failed write backs off 5 min.
+- **No stock restore for the node.** `cpu_min_freq` is not in the stock
+  snapshot; Service OFF leaves it at 0 until MIUI/reboot. A reboot resets
+  the module parameter. This is intentional for the opt-in feature; document
+  it in the UI (the toggle is experimental).
+- **Target is 0, chosen for maximum release.** The policy min stays
+  576/652, so the CPU idles at the profile floor; the node merely stops
+  raising it. If a future profile uses 300000, 0 would allow it.
+- **SELinux/daemon context.** The daemon runs `u:r:magisk:s0` and the write
+  succeeded without a policy change; a future ROM may deny it. The feature
+  logs the failure and backs off.
+- **Load/thermal guards** use `load1 < 1.5` and the observer scenario. A
+  heavy benchmark misclassified as idle could have its floor released; the
+  toggle is off by default and the user can disable it.

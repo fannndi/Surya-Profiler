@@ -44,11 +44,21 @@ the catalog guard.
 
 ## Hard rules
 
-1. **MIUI 14 floor** — never write `msm_performance`, `sched_boost`, or any
-   `cpu_boost` parameter other than `input_boost_freq`. The live screen-on CPU
-   floor (typically 1612800 little / 1843200 big) belongs to MIUI's power
-   policy. It is **interaction-scoped**, not a constant screen state: a wake
-   boost lasts ~3–10 s and an app-launch boost ~40 s (measured 2026-11-24;
+1. **MIUI 14 floor** — never write `msm_performance.cpu_max_freq`,
+   `sched_boost`, or any `cpu_boost` parameter other than `input_boost_freq`.
+   The only `msm_performance` write allowed is the **opt-in** `qos_release`
+   path (`core/src/daemon/qos_release.rs`): `cpu_min_freq` only, to zero,
+   after the floor has been high and unchanged for 60 s while the screen is
+   on and the device is idle/browsing/locked, with no Game/video/camera/
+   phone/split scenario and low load. It never touches `cpu_max_freq`,
+   `sched_boost`, `cpu_boost` or thermal; the normal catalog guard still
+   rejects `msm_performance` for every profile. The kernel source shows the
+   node is a soft notifier (`perf_adjust_notify()` ->
+   `cpufreq_verify_within_limits()`), and the driver rejects a trailing space
+   (`EINVAL`). The live screen-on CPU floor (typically 1612800 little /
+   1843200 big) otherwise belongs to MIUI's power policy. It is
+   **interaction-scoped**, not a constant screen state: a wake boost lasts
+   ~3–10 s and an app-launch boost ~40 s (measured 2026-11-24;
    MIUI *restores the previous floor* on release), while adb-driven sessions
    can run floor-less. Always use the live `scaling_min_freq`, never a
    hardcoded floor. Every profile declares both per-policy floors (576000
@@ -216,6 +226,7 @@ the catalog guard.
 | `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection; screen-on repair only after the MIUI QoS is released) |
+| `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (default off; only `cpu_min_freq=0`) |
 | `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
 | `src/daemon/bridge/holds/dev_options.rs` | per-app developer-options/adb hold state |
@@ -316,6 +327,8 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_FLOOR_RETRY_MS` | 3500 ms one-shot retry after a transient MIUI boost (`0` disables) |
 | `SURYAPROFILER_AUDIT_INTERVAL_MS` | 15000 ms freq floor audit sampling cadence |
 | `SURYAPROFILER_AUDIT_GRACE_MS` | 30000 ms how long a high floor persists before the audit acts |
+| `SURYAPROFILER_QOS_RELEASE_INTERVAL_MS` | 15000 ms opt-in stale QoS sampling cadence |
+| `SURYAPROFILER_QOS_RELEASE_GRACE_MS` | 60000 ms how long `msm_performance.cpu_min_freq` must stay high/unchanged before release |
 | `SURYAPROFILER_POWER_SAMPLE_MS` | 3000 ms power sampler cadence while screen-on |
 | `SURYAPROFILER_POWER_SAMPLE_OFF_MS` | 30000 ms power sampler cadence while screen-off |
 | `SURYAPROFILER_POWER_BUCKET_MS` | 60000 ms power history bucket width |
@@ -378,6 +391,15 @@ Power Save → Balance raises 1612800/1843200 → 1708800/1939200; Game
 `sconfig=0` and `active=null`. `insight cpufreq` was exercised on the real
 `time_in_state` nodes. No reboot; the service was left OFF.
 
+0.15.0 (2026-12-05) verified the opt-in stale QoS release on the real app:
+with `qos_release=true`, the daemon logged
+`qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile balance)`
+after the 60 s grace, `scaling_min_freq` fell to 576000/652800, and the
+cycle repeated after MIUI re-applied the floor. Only `msm_performance.
+cpu_min_freq` was written; `sched_boost`, `cpu_max_freq`, `cpu_boost` and
+thermal were untouched. The feature is default OFF; the audit device left it
+ON with the service running for daily use. No reboot.
+
 ## Known open items
 
 - Power usage is read-only and battery-side: while charging, W is net into
@@ -423,8 +445,15 @@ Power Save → Balance raises 1612800/1843200 → 1708800/1939200; Game
   (`adb_enabled=0`). This is intentional; the real value is restored on
   leave. Start-up checks in `Application.onCreate` may race the
   `am_proc_start` pre-arm.
+- Stale QoS release is **opt-in and experimental** (default off): only
+  `msm_performance.cpu_min_freq` is written (to zero), after 60 s of an
+  unchanged high floor in idle/browse/locked use; Game/video/camera/phone/
+  split and high load are skipped. MIUI may re-apply the floor on wake; the
+  daemon releases it again after the grace. The node is not in the stock
+  snapshot, so Service OFF/reboot semantics are documented in
+  `docs/OPEN-QUESTIONS.md`.
 - Battery insight + battery care (0.13 candidate) is **host-verified only**
-  (338 unit, 28 E2E, 66 Kotlin). Device E2E still needs the MIUI
+  (344 unit, 29 E2E, 66 Kotlin). Device E2E still needs the MIUI
   `dumpsys batterystats` shape, alert notifications, hibernation foreground
   detection and Wi-Fi keep. Design/matrix: `docs/BATTERY-INSIGHT.md`;
   checklist: `docs/DEVICE-E2E.md`. The daemon never samples insight on a

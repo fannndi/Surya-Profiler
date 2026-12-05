@@ -13,17 +13,16 @@ assumption re-audited on:
 
 ## Status
 
-- Rust engine + daemon: **338 unit tests + 28 daemon E2E pass**, clippy/fmt clean.
+- Rust engine + daemon: **344 unit tests + 29 daemon E2E pass**, clippy/fmt clean.
 - Android app: **66 JVM tests**, builds (`app-debug.apk`) and is device-tested.
-- 0.14.0 frequency-floor pass (**device-verified 2026-12-05**): every profile
-  declares a per-policy floor; a floor masked by MIUI QoS is staged once and
-  exposed when the boost releases; a cap clamped up to the floor is restored
-  on the next plan; Sleep runs `powersave` at 576/652 kHz with MIUI's floor
-  released; wake/lock re-evaluates immediately instead of waiting for the
-  supervisor. Power Save/Balance/Game apply, Service OFF restore, and the
-  `cpufreq` residency insight were exercised on the 0.14.0 binary (no reboot).
-  The audit device runs a custom 4.14.206 kernel; re-verify the 4.14.190
-  evidence on stock.
+- 0.15.0 stale-QoS release (**device-verified 2026-12-05**): with the opt-in
+  `qos_release` switch on, the real daemon released an unchanged high
+  `msm_performance.cpu_min_freq` to zero after 60 s idle, dropping
+  `scaling_min_freq` to 576/652 kHz; the cycle repeated after MIUI re-applied
+  the floor. Only `cpu_min_freq` is written; `sched_boost`, `cpu_max_freq`,
+  `cpu_boost` and thermal are untouched. Default OFF; the audit device left
+  it ON. 0.14.0 floors/caps/wake fixes remain in place. The audit device runs
+  a custom 4.14.206 kernel; re-verify the 4.14.190 evidence on stock.
 - Battery insight + battery care: **host-only** (device E2E pending; checklist
   in `docs/DEVICE-E2E.md`, matrix in `docs/BATTERY-INSIGHT.md`).
 - Device E2E: **passed 2026-11-26** for v0.11.0 (Power usage: live
@@ -44,7 +43,7 @@ assumption re-audited on:
 |---|---|
 | Device Profile | 3 cards: Power Save, Balance, Game. Tap = apply + become the universal base. |
 | Sleep | Hidden screen-off profile after a 10 s grace period; `powersave` at the 576/652 kHz floor. |
-| CPU floor | Every profile declares both per-policy floors. MIUI's interaction-scoped QoS is never written; the engine stages its floor underneath it, restores a cap clamped up to the boost, and reasserts a stale floor after the QoS releases. |
+| CPU floor | Every profile declares both per-policy floors. The engine stages its floor underneath MIUI's QoS, restores a cap clamped up to the boost, and reasserts a stale floor after the QoS releases. An opt-in experimental switch also releases a stale `msm_performance.cpu_min_freq` hold to zero after 60 s idle (only that node; off by default, skipped for Game/video/camera/phone/split). |
 | Apps Profile | Map an app to Default / Power Save / Balance / Game while it is in front. |
 | Dynamic Profile | ON = a mapped app overrides the base while it is in front; any unmapped app (including the launcher and Surya Profiler) returns to the base. OFF = base only. |
 | Thread placement | Opt-in (default OFF): while a Game-mapped app is in front, pins the Unity/Unreal main+render threads to the gold cores; restores the captured affinity on leave, screen off, lock and Service OFF. |
