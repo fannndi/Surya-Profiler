@@ -41,6 +41,16 @@ pub enum Action {
     Release,
 }
 
+/// Rolling counters for the operator log. Only allowed observations count:
+/// a Game/video/camera episode keeps MIUI's boost on purpose and must not
+/// dilute the duty-cycle number.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct QosStats {
+    pub samples: u64,
+    pub low_samples: u64,
+    pub writes: u64,
+}
+
 pub struct QosRelease {
     interval: Duration,
     grace: Duration,
@@ -48,6 +58,8 @@ pub struct QosRelease {
     last_ext: Option<(u32, u32)>,
     high_since: Option<Instant>,
     next_release: Option<Instant>,
+    stats: QosStats,
+    stats_since: Option<Instant>,
 }
 
 impl QosRelease {
@@ -66,6 +78,8 @@ impl QosRelease {
             last_ext: None,
             high_since: None,
             next_release: None,
+            stats: QosStats::default(),
+            stats_since: None,
         }
     }
 
@@ -91,8 +105,13 @@ impl QosRelease {
             self.reset_episode();
             return Action::None;
         };
+        self.stats.samples += 1;
+        if self.stats_since.is_none() {
+            self.stats_since = Some(now);
+        }
         let high = ext.0 > o.desired.0 || ext.1 > o.desired.1;
         if !high {
+            self.stats.low_samples += 1;
             self.reset_episode();
             self.next_release = None;
             return Action::None;
@@ -125,10 +144,43 @@ impl QosRelease {
         self.high_since = None;
         self.last_ext = None;
         if ok {
+            self.stats.writes += 1;
             self.next_release = None;
         } else {
             self.next_release = Some(now + Duration::from_secs(300));
         }
+    }
+
+    /// Grace in whole seconds (used by the five-minute operator summary).
+    pub fn grace_secs(&self) -> u64 {
+        self.grace.as_secs()
+    }
+
+    /// Five-minute duty-cycle summary. Returns `None` before the window
+    /// closes or when no allowed sample was seen; a returned summary resets
+    /// the counters.
+    pub fn summary(&mut self, now: Instant) -> Option<QosStats> {
+        let since = self.stats_since?;
+        if now.duration_since(since) < Duration::from_secs(300) {
+            return None;
+        }
+        self.stats_since = Some(now);
+        let stats = self.stats;
+        self.stats = QosStats::default();
+        (stats.samples > 0).then_some(stats)
+    }
+
+    /// Clear the episode, the backoff and the rolling stats. Used when the
+    /// feature is toggled off or the service is restoring, so a re-enable
+    /// cannot release from a stale timer or report a stale five-minute
+    /// window.
+    pub fn reset(&mut self) {
+        self.last_run = None;
+        self.last_ext = None;
+        self.high_since = None;
+        self.next_release = None;
+        self.stats = QosStats::default();
+        self.stats_since = None;
     }
 
     fn reset_episode(&mut self) {

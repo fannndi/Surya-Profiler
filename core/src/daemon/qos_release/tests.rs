@@ -93,6 +93,82 @@ fn a_failed_release_backs_off_for_five_minutes() {
 }
 
 #[test]
+fn allowed_samples_feed_the_duty_cycle_summary() {
+    let (mut q, t0) = harness(5);
+    let desired = (576_000, 652_800);
+    let high = (1_248_000, 979_200);
+    q.observe(obs(high, desired, true), t0);
+    q.observe(obs(desired, desired, true), t0 + Duration::from_secs(1));
+    q.observe(obs(high, desired, false), t0 + Duration::from_secs(2));
+    let s = q.stats;
+    assert_eq!(s.samples, 2, "disallowed samples are not counted");
+    assert_eq!(s.low_samples, 1);
+    assert_eq!(s.writes, 0);
+
+    q.observe(obs(high, desired, true), Instant::now());
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::Release
+    );
+    q.note_result(true, Instant::now());
+    let later = Instant::now() + Duration::from_secs(301);
+    let sum = q.summary(later).expect("summary after five minutes");
+    assert_eq!(sum.samples, 4);
+    assert_eq!(sum.low_samples, 1);
+    assert_eq!(sum.writes, 1);
+    assert!(q.summary(later).is_none(), "a summary resets its window");
+}
+
+#[test]
+fn a_successful_write_retries_after_the_grace_not_five_minutes() {
+    let (mut q, t0) = harness(5);
+    let high = (1_612_800, 1_843_200);
+    let desired = (576_000, 652_800);
+    q.observe(obs(high, desired, true), t0);
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::Release
+    );
+    q.note_result(true, Instant::now());
+    let restart = Instant::now();
+    assert_eq!(q.observe(obs(high, desired, true), restart), Action::None);
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::Release,
+        "a read-back race after a successful write retries after the grace, not five minutes"
+    );
+}
+
+#[test]
+fn reset_clears_a_stale_window_and_backoff() {
+    let (mut q, t0) = harness(5);
+    let high = (1_612_800, 1_843_200);
+    let desired = (576_000, 652_800);
+    q.observe(obs(high, desired, true), t0);
+    std::thread::sleep(Duration::from_millis(10));
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::Release
+    );
+    q.note_result(false, Instant::now());
+    q.reset();
+    assert_eq!(q.stats, QosStats::default());
+    assert!(
+        q.summary(Instant::now() + Duration::from_secs(301))
+            .is_none(),
+        "reset drops the rolling window"
+    );
+    assert_eq!(
+        q.observe(obs(high, desired, true), Instant::now()),
+        Action::None,
+        "a high observation after reset starts a fresh grace"
+    );
+}
+
+#[test]
 fn the_catalog_guard_still_rejects_the_qos_node() {
     assert!(
         crate::engine::catalog::guard_path(MSM_MIN_PATH).is_err(),

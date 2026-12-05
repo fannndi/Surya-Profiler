@@ -901,3 +901,36 @@ Kernel source: `/home/fannndi/farewell_surya/drivers/soc/qcom/msm_performance.c`
   576000/652800. MIUI later re-applied the floor and the daemon released it
   again. Only `cpu_min_freq` was written; no `cpu_max_freq`, `sched_boost`,
   `cpu_boost` or thermal write. Service stayed ON; no reboot.
+
+---
+
+## 2026-12-06 — 0.16.0 QoS release reliability + duty cycle
+
+- **Writer:** `vendor.qti.hardware.perf@2.2-service` (PID 1051, UID 0,
+  `u:r:vendor_hal_perf_default:s0`) writes
+  `/sys/module/msm_performance/parameters/cpu_min_freq` via sysfs
+  (`/vendor/etc/perf/commonresourceconfigs.xml` maps it). The node is
+  `0644 root:root`, `u:object_r:vendor_sysfs_msm_perf:s0`; the HAL is root,
+  so `chmod` cannot block it. `perfservice` is `system`; `PowerKeeper` is
+  `system` (cpuset 0-2); `mi_thermald` is root; our thermal configs set
+  max/trip, not min; Joyose is unavailable.
+- **Baseline `time_in_state`** (before the 7-min sample, since boot,
+  1,202,411 ticks): policy0 46.8% 576000, 29.2% 1248000, 4.7% 1708800,
+  5.1% 1804800; policy6 51.5% 652800, 26.7% 979200, 6.0% 1939200, 5.1%
+  2304000.
+- **7-min idle sample** (launcher, DevCheck force-stopped, load
+  0.37–1.48): 210 × 2 s; floor low 87.6% (184), high 12.4% (26; one 60 s
+  episode at 1248000/979200), one transition; live min 576000/652800 while
+  low.
+- **Delta `time_in_state`** (488.4 s CPU time per policy): policy0 74.4%
+  576000, 13.8% 1248000, 5.9% 1708800; policy6 84.9% 652800, 13.5% 979200,
+  0.7% 1939200.
+- **Instantaneous sample bias:** `scaling_cur_freq` read 1708800 for 112 of
+  184 low samples because the adb `cat`/shell process runs on the little
+  cluster; `time_in_state` is the reliable metric.
+- **Summaries:** `qos release: floor low 52% of 21 samples (2 writes, 60 s
+  grace)` (includes the grace) and `floor low 100% of 20 samples (0 writes,
+  60 s grace)`.
+- **Logs:** the floor audit says `qos_release will clear it`; the release
+  logs `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile
+  balance)`; no five-minute backoff from a read-back race.

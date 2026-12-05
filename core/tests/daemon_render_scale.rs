@@ -237,7 +237,7 @@ fn display_scale_applies_and_restores_the_exact_original() {
         std::fs::read_to_string(dir.join("density")).unwrap().trim(),
         "320"
     );
-    let state = std::fs::read_to_string(dir.join("state/display.json")).unwrap();
+    let state = wait_text(&dir.join("state/display.json"), "\"hd\"");
     assert!(state.contains("\"hd\""), "{state}");
 
     // Off restores the exact original: no size override, density 400.

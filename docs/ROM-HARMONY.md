@@ -75,7 +75,10 @@ written to zero by `daemon/qos_release.rs` after a stale 60 s high hold in
 idle/browse/locked use (guards: no Game/video/camera/phone/split, low load).
 The normal catalog guard still rejects the node for profiles;
 `cpu_max_freq`, `sched_boost`, `cpu_boost` and thermal are never written by
-this path. Evidence and driver source: `docs/EVIDENCE-DEVICE.md` (2026-12-05).
+this path. The floor's writer is the root QTI perf HAL
+(`vendor.qti.hardware.perf@2.2-service`), so the node cannot be blocked; the
+daemon re-releases `cpu_min_freq=0` after the stale grace. Evidence and
+driver source: `docs/EVIDENCE-DEVICE.md` (2026-12-05/06).
 
 ## Boost hint inventory (sdmmagpie, `perfboostsconfig.xml`)
 

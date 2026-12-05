@@ -13,7 +13,7 @@ assumption re-audited on:
 
 ## Status
 
-- Rust engine + daemon: **344 unit tests + 29 daemon E2E pass**, clippy/fmt clean.
+- Rust engine + daemon: **347 unit tests + 29 daemon E2E pass**, clippy/fmt clean.
 - Android app: **66 JVM tests**, builds (`app-debug.apk`) and is device-tested.
 - 0.15.0 stale-QoS release (**device-verified 2026-12-05**): with the opt-in
   `qos_release` switch on, the real daemon released an unchanged high
@@ -23,6 +23,15 @@ assumption re-audited on:
   `cpu_boost` and thermal are untouched. Default OFF; the audit device left
   it ON. 0.14.0 floors/caps/wake fixes remain in place. The audit device runs
   a custom 4.14.206 kernel; re-verify the 4.14.190 evidence on stock.
+- 0.16.0 QoS-release reliability + telemetry (**device-verified 2026-12-06**):
+  a perf-HAL re-apply after an accepted write no longer arms the five-minute
+  backoff (only a real write error does), and the daemon logs a five-minute
+  duty-cycle summary. A 7-min idle sample measured the floor low **87.6%** /
+  high **12.4%** (one 60 s episode at 1248/979); the first summary logged
+  52% low during the grace, the next 100% low. Residency delta: 74.4% at
+  576 MHz and 13.8% at 1248 MHz (little), 84.9% at 652 MHz and 13.5% at
+  979 MHz (big). Instantaneous `scaling_cur_freq` is sampling-biased; use
+  `time_in_state`.
 - Battery insight + battery care: **host-only** (device E2E pending; checklist
   in `docs/DEVICE-E2E.md`, matrix in `docs/BATTERY-INSIGHT.md`).
 - Device E2E: **passed 2026-11-26** for v0.11.0 (Power usage: live

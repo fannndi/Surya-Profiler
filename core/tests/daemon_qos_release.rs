@@ -20,6 +20,22 @@ fn executable(path: &Path) {
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
+fn wait_zero(root: &Path, msm: &str, what: &str) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let text = fs::read_to_string(root.join(msm)).unwrap_or_default();
+        if !text.contains("1612800") && !text.contains("1843200") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "{what}; msm={text:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(
+        fs::read_to_string(root.join(msm)).unwrap().trim(),
+        "0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0"
+    );
+}
+
 #[test]
 fn stale_high_floor_is_released_to_zero() {
     let dir = tmp("e2e-qos-release");
@@ -109,22 +125,17 @@ fn stale_high_floor_is_released_to_zero() {
         msm,
         "0:1612800 1:1612800 2:1612800 3:1612800 4:1612800 5:1612800 6:1843200 7:1843200",
     );
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let text = fs::read_to_string(root.join(msm)).unwrap_or_default();
-        if !text.contains("1612800") && !text.contains("1843200") {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "qos release did not happen; msm={text:?}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    assert_eq!(
-        fs::read_to_string(root.join(msm)).unwrap().trim(),
-        "0:0 1:0 2:0 3:0 4:0 5:0 6:0 7:0"
+    wait_zero(&root, msm, "qos release did not happen");
+
+    // MIUI re-applies the same hint after our write; the next stale window
+    // must release it again. This is the read-back race that used to arm the
+    // five-minute backoff.
+    node(
+        &root,
+        msm,
+        "0:1612800 1:1612800 2:1612800 3:1612800 4:1612800 5:1612800 6:1843200 7:1843200",
     );
+    wait_zero(&root, msm, "re-applied floor was not released again");
 
     d.send(json!({"cmd":"shutdown"}));
     d.wait_for(|v| v["event"] == "bye", Duration::from_secs(5));

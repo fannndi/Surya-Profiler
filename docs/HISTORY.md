@@ -1995,3 +1995,48 @@ with `qos_release=true` after verification.
   written by the project.
 - Host: 344 Rust unit tests, 29 daemon E2E (new `daemon_qos_release`), 66
   Kotlin JVM; fmt/clippy/architecture/asset lockstep clean.
+
+## 0.16.0 QoS release reliability + telemetry — 2026-12-06
+
+Device: POCO X3 NFC, MIUI 14 `V14.0.2.0.SJGIDXM`, custom kernel
+`4.14.206-perf-gff0e679cff6e`, APatch. No reboot; the service was left ON
+with `qos_release=true`.
+
+### Read-back race fix
+
+- The daemon's accepted `cpu_min_freq=0` write used to arm the five-minute
+  backoff when the perf HAL re-applied its floor between the write and the
+  read-back. 0.16.0 reserves the backoff for real write errors and retries
+  after the normal grace.
+- The floor audit now logs `qos_release will clear it` instead of
+  `not fighting it`.
+
+### 7-minute idle sample
+
+- Launcher foreground, DevCheck force-stopped, load 0.37–1.48; 210 × 2 s
+  samples. Floor low 87.6% (184), high 12.4% (26; one 60 s episode at
+  1248/979); one low/high transition.
+- `time_in_state` delta over the sample (488.4 s CPU time per policy):
+  policy0 74.4% at 576000, 13.8% at 1248000, 5.9% at 1708800; policy6 84.9%
+  at 652800, 13.5% at 979200, 0.7% at 1939200.
+- `scaling_cur_freq` read 1708800 for 112/184 low samples because the adb
+  `cat`/shell wakes the little cluster; the residency is the reliable metric.
+- The five-minute summaries:
+  `qos release: floor low 52% of 21 samples (2 writes, 60 s grace)`
+  (includes the 60 s grace) and
+  `qos release: floor low 100% of 20 samples (0 writes, 60 s grace)`.
+- Release/audit lines:
+  `floor audit: MIUI holds ... — release expected; qos_release will clear it`
+  then `qos release: stale MIUI floor 1248000/1248000 kHz -> 0 (profile
+  balance)` and `floor audit: screen-on floor released back to the profile
+  value`.
+- Writer: root QTI perf HAL `vendor.qti.hardware.perf@2.2-service` (PID 1051,
+  UID 0, `u:r:vendor_hal_perf_default:s0`) via sysfs; node `0644 root:root`,
+  `u:object_r:vendor_sysfs_msm_perf:s0`. The HAL cannot be blocked with
+  chmod; the daemon re-releases after the grace.
+
+### Host
+
+- 347 Rust unit tests (3 new), 29 daemon E2E (the QoS E2E now re-applies the
+  same MIUI hint and asserts a second release), 66 Kotlin JVM;
+  fmt/clippy/architecture/asset lockstep clean.

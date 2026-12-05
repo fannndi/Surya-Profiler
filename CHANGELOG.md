@@ -4,6 +4,44 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.16.0 — 2026-12-06 (QoS release reliability + duty-cycle telemetry)
+
+### Stale QoS release hardening
+
+- **A read-back race is no longer a failed release.** When the write to
+  `msm_performance.cpu_min_freq` is accepted but the perf HAL re-applies its
+  floor before the read-back, the daemon used to arm the five-minute
+  backoff. It now retries after the normal grace; the five-minute backoff is
+  reserved for a real write error (`EINVAL`/`EPERM`).
+- **Five-minute duty-cycle summary.** With `qos_release` enabled the daemon
+  logs e.g. `qos release: floor low 52% of 21 samples (2 writes, 60 s
+  grace)`. Only allowed samples count (screen on, idle/browse/locked, low
+  load, no Game/video/camera/phone/split), so a deliberate boost episode
+  cannot dilute the number.
+- **Consistent floor-audit log.** When the release is enabled the audit says
+  `qos_release will clear it` instead of `not fighting it`.
+- **Grace stays 60 s.** The opt-in, default-off mode is unchanged; the
+  aggressive 3 s re-release and the idle max cap remain candidates informed
+  by this telemetry.
+
+### Verification
+
+- **347 Rust unit tests** (3 new: read-back race, duty-cycle window, reset),
+  **29 daemon E2E** (the QoS E2E now re-applies the same MIUI hint and
+  asserts a second release), **66 Kotlin JVM tests**; fmt/clippy/
+  architecture/asset lockstep clean.
+- **Device E2E 2026-12-06** (surya, MIUI 14, custom 4.14.206, launcher,
+  DevCheck force-stopped): 210 × 2 s samples over 7.0 min → floor low
+  **87.6%**, high **12.4%** (one 60 s episode at 1248/979). The first
+  five-minute summary logged `floor low 52% of 21 samples (2 writes, 60 s
+  grace)` (includes the grace); the next logged `floor low 100% of 20
+  samples (0 writes, 60 s grace)`.
+- **Residency delta:** policy0 74.4% at 576 MHz, 13.8% at 1248 MHz, 5.9% at
+  1708 MHz; policy6 84.9% at 652 MHz, 13.5% at 979 MHz, 0.7% at 1939 MHz.
+  The instantaneous `scaling_cur_freq` is sampling-biased (the adb `cat`
+  itself wakes the little cluster); `time_in_state` is the reliable metric.
+  No reboot; service left ON.
+
 ## 0.15.0 — 2026-12-05 (opt-in stale QoS release)
 
 ### Stale MIUI floor release

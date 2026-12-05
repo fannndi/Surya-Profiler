@@ -53,7 +53,7 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
 | `core/src/daemon/power/` | read-only 3 s/30 s power sampler, one-minute buckets, peaks, JSONL history |
 | `core/src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / battery-health parsers |
 | `core/src/daemon/insight.rs` | on-demand insight jobs (threads, wakeup mark, dumpsys parsing) |
-| `core/src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (only `cpu_min_freq=0`, guarded) |
+| `core/src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (only `cpu_min_freq=0`, guarded; five-minute duty-cycle summary) |
 | `core/src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
 | `core/src/daemon/hibernate.rs` | opt-in background-app hibernation (`am kill`/`force-stop`) |
 | `core/src/daemon/bridge/wifi.rs` | opt-in screen-off Wi-Fi keeper |

@@ -9,6 +9,9 @@ impl Runtime {
     pub(in crate::daemon) fn qos_release_tick(&mut self) {
         let cfg = self.config.get();
         if !cfg.qos_release || !cfg.enabled || self.restoring || !self.reconciled {
+            // A toggle off/on or a restore must not leave a stale episode
+            // timer or a stale five-minute stats window behind.
+            self.qos_release.reset();
             return;
         }
         let now = Instant::now();
@@ -31,31 +34,46 @@ impl Runtime {
             },
             now,
         );
-        if action != Action::Release {
-            return;
-        }
-        let before = external
-            .map(|(l, b)| format!("{l}/{b}"))
-            .unwrap_or_else(|| "?".into());
-        match write_release() {
-            Ok(()) => {
-                let after = observer::read_floors();
-                let ok = after.is_some_and(|f| f.little_khz == 0 && f.big_khz == 0);
-                self.qos_release.note_result(ok, now);
-                if ok {
-                    self.log(&format!(
-                        "qos release: stale MIUI floor {before} kHz -> 0 (profile {active})"
-                    ));
-                } else {
-                    self.log(
-                        "qos release: write returned ok but msm_performance did not read zero; backing off",
-                    );
+        if action == Action::Release {
+            let before = external
+                .map(|(l, b)| format!("{l}/{b}"))
+                .unwrap_or_else(|| "?".into());
+            match write_release() {
+                Ok(()) => {
+                    // The write was accepted. A read-back that is high again
+                    // means the perf HAL re-applied its hint between our
+                    // write and the read; that is not a failed write and must
+                    // not arm the five-minute backoff. The next observation
+                    // starts a fresh grace and retries.
+                    let after = observer::read_floors();
+                    self.qos_release.note_result(true, now);
+                    if after.is_some_and(|f| f.little_khz == 0 && f.big_khz == 0) {
+                        self.log(&format!(
+                            "qos release: stale MIUI floor {before} kHz -> 0 (profile {active})"
+                        ));
+                    } else {
+                        let after = after
+                            .map(|f| format!("{}/{}", f.little_khz, f.big_khz))
+                            .unwrap_or_else(|| "?".into());
+                        self.log(&format!(
+                            "qos release: write accepted but the floor is {after} kHz again; retrying after the grace"
+                        ));
+                    }
+                }
+                Err(e) => {
+                    self.qos_release.note_result(false, now);
+                    self.log(&format!("qos release failed: {e}"));
                 }
             }
-            Err(e) => {
-                self.qos_release.note_result(false, now);
-                self.log(&format!("qos release failed: {e}"));
-            }
+        }
+        if let Some(s) = self.qos_release.summary(now) {
+            let pct = s.low_samples * 100 / s.samples;
+            self.log(&format!(
+                "qos release: floor low {pct}% of {} samples ({} writes, {} s grace)",
+                s.samples,
+                s.writes,
+                self.qos_release.grace_secs(),
+            ));
         }
     }
 }

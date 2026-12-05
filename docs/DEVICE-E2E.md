@@ -195,6 +195,25 @@ Prerequisite: the pinned build (`V14.0.2.0.SJGIDXM`) and stock hashes in
 - [x] Toggle OFF stops further writes; a reboot resets the module parameter.
 - [ ] Re-check on a stock 4.14.190 kernel (the audit device is 4.14.206).
 
+## QoS release telemetry (0.16.0)
+
+- [x] `qos_release=true`, service ON, active Balance, screen on/unlocked,
+      launcher foreground. Force-stop DevCheck: its sysfs polling keeps the
+      little cluster up and biases `scaling_cur_freq`.
+- [x] After the 60 s grace `msm_performance.cpu_min_freq` reads all zero;
+      `scaling_min_freq` is 576000/652800.
+- [x] 210 × 2 s samples over 7 min: floor low 87.6% (184), high 12.4%
+      (26, one 60 s episode at 1248/979); `time_in_state` delta policy0
+      74.4% at 576 MHz, 13.8% at 1248 MHz, 5.9% at 1708 MHz; policy6 84.9%
+      at 652 MHz, 13.5% at 979 MHz, 0.7% at 1939 MHz.
+- [x] A re-applied floor is released again; the read-back race does not arm
+      the five-minute backoff.
+- [x] The first five-minute summary logs `floor low 52% of 21 samples
+      (2 writes, 60 s grace)`; the next `floor low 100% of 20 samples
+      (0 writes, 60 s grace)`.
+- [ ] Decide whether the remaining 12.4% high (one 60 s grace per re-apply)
+      justifies an opt-in aggressive 3 s mode or an idle max cap.
+
 ## Reboot (optional)
 
 - [ ] Service ON survives reboot; boot receiver starts the daemon.

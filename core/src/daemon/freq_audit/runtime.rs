@@ -52,8 +52,13 @@ impl Runtime {
             if held || external.is_none() {
                 if high {
                     if self.floor_audit.note_holder() {
+                        let owner = if cfg.qos_release {
+                            "qos_release will clear it"
+                        } else {
+                            "not fighting it"
+                        };
                         self.log(&format!(
-                            "floor audit: MIUI holds the screen-on CPU floor {}/{} kHz (profile {active}, fg {:?}) — release expected; not fighting it",
+                            "floor audit: MIUI holds the screen-on CPU floor {}/{} kHz (profile {active}, fg {:?}) — release expected; {owner}",
                             live.little_khz, live.big_khz, self.last_fg,
                         ));
                     }

@@ -55,7 +55,13 @@ the catalog guard.
    rejects `msm_performance` for every profile. The kernel source shows the
    node is a soft notifier (`perf_adjust_notify()` ->
    `cpufreq_verify_within_limits()`), and the driver rejects a trailing space
-   (`EINVAL`). The live screen-on CPU floor (typically 1612800 little /
+   (`EINVAL`). The floor is written by the root QTI perf HAL
+   (`vendor.qti.hardware.perf@2.2-service`) through the same sysfs node; the
+   daemon cannot block that writer (`0644 root:root`) and can only re-release
+   after the stale grace. A write accepted by the driver must not arm the
+   five-minute backoff just because the HAL re-applied the floor before the
+   read-back; only a failed write backs off. The live screen-on CPU floor
+   (typically 1612800 little /
    1843200 big) otherwise belongs to MIUI's power policy. It is
    **interaction-scoped**, not a constant screen state: a wake boost lasts
    ~3–10 s and an app-launch boost ~40 s (measured 2026-11-24;
@@ -226,7 +232,7 @@ the catalog guard.
 | `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection; screen-on repair only after the MIUI QoS is released) |
-| `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (default off; only `cpu_min_freq=0`) |
+| `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (default off; only `cpu_min_freq=0`; five-minute duty-cycle summary) |
 | `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
 | `src/daemon/bridge/holds/dev_options.rs` | per-app developer-options/adb hold state |
@@ -400,6 +406,17 @@ cpu_min_freq` was written; `sched_boost`, `cpu_max_freq`, `cpu_boost` and
 thermal were untouched. The feature is default OFF; the audit device left it
 ON with the service running for daily use. No reboot.
 
+0.16.0 (2026-12-06) re-verified the release with the read-back race fix and
+the five-minute duty-cycle summary. A 7-minute idle sample on the launcher
+(DevCheck force-stopped, load 0.37–1.48) measured floor low 87.6% / high
+12.4%, with one 60 s high episode per MIUI re-apply; `time_in_state` delta
+was 74.4% at 576 MHz and 13.8% at 1248 MHz (little), 84.9% at 652 MHz and
+13.5% at 979 MHz (big). The first five-minute summary logged
+`floor low 52% of 21 samples (2 writes, 60 s grace)` (including the grace);
+the next logged `floor low 100% of 20 samples (0 writes, 60 s grace)`. A
+re-applied floor was released again with no five-minute backoff. Service
+left ON; no reboot.
+
 ## Known open items
 
 - Power usage is read-only and battery-side: while charging, W is net into
@@ -448,12 +465,15 @@ ON with the service running for daily use. No reboot.
 - Stale QoS release is **opt-in and experimental** (default off): only
   `msm_performance.cpu_min_freq` is written (to zero), after 60 s of an
   unchanged high floor in idle/browse/locked use; Game/video/camera/phone/
-  split and high load are skipped. MIUI may re-apply the floor on wake; the
-  daemon releases it again after the grace. The node is not in the stock
-  snapshot, so Service OFF/reboot semantics are documented in
-  `docs/OPEN-QUESTIONS.md`.
+  split and high load are skipped. The writer is the root QTI perf HAL, so
+  the node cannot be blocked; the daemon re-releases after the grace. A
+  7-minute idle sample measured 87.6% floor-low / 12.4% high (one 60 s
+  episode per re-apply); the 0.16.0 five-minute summary is the telemetry for
+  deciding whether the aggressive 3 s mode or an idle max cap is worth it.
+  The node is not in the stock snapshot, so Service OFF/reboot semantics are
+  documented in `docs/OPEN-QUESTIONS.md`.
 - Battery insight + battery care (0.13 candidate) is **host-verified only**
-  (344 unit, 29 E2E, 66 Kotlin). Device E2E still needs the MIUI
+  (347 unit, 29 E2E, 66 Kotlin). Device E2E still needs the MIUI
   `dumpsys batterystats` shape, alert notifications, hibernation foreground
   detection and Wi-Fi keep. Design/matrix: `docs/BATTERY-INSIGHT.md`;
   checklist: `docs/DEVICE-E2E.md`. The daemon never samples insight on a

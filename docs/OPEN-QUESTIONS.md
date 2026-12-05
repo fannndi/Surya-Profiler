@@ -366,3 +366,29 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
 - **Load/thermal guards** use `load1 < 1.5` and the observer scenario. A
   heavy benchmark misclassified as idle could have its floor released; the
   toggle is off by default and the user can disable it.
+
+## 0.16.0 QoS release telemetry follow-ups (2026-12-06)
+
+- **The writer is the root QTI perf HAL**
+  (`vendor.qti.hardware.perf@2.2-service`, UID 0, sysfs). The node is
+  `0644 root:root`; `chmod` cannot block the HAL. The daemon can only write
+  `cpu_min_freq=0` again (last write wins).
+- **Read-back race fixed.** An accepted write no longer arms the five-minute
+  backoff when the HAL re-applies the floor before the read-back. Backoff is
+  only for a failed write. The 0.16.0 7-min sample had two accepted writes
+  and no five-minute stall.
+- **60 s grace cost.** One 5-min summary (including the grace) logged 52%
+  floor-low; the next (no re-apply) 100%. The 7-min sample was 87.6% low /
+  12.4% high, with a ~60 s high episode per MIUI re-apply. The opt-in
+  aggressive 3 s re-release would cut that episode to 3–6 s; it is not
+  enabled by default.
+- **Idle max cap is deferred.** The residency delta shows only 5.9% at the
+  1708 MHz little cap and 0.7% at 1939 MHz big; the instantaneous
+  `scaling_cur_freq` is biased by the adb shell. The min floor is the
+  dominant lock; an idle max cap would target a small remainder.
+- **DevCheck bias.** `flar2.devcheck` in the foreground uses ~16% CPU and
+  polls sysfs; it keeps the little cluster high and makes `scaling_cur_freq`
+  look locked. Close it for measurements; use `time_in_state`.
+- **Service OFF/reboot semantics unchanged.** `cpu_min_freq` is not in the
+  stock snapshot; Service OFF leaves it at 0 until MIUI/reboot. The module
+  parameter resets on reboot.
