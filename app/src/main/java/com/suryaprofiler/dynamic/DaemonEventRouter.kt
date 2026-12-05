@@ -80,6 +80,8 @@ class DaemonEventRouter(
 
             is DaemonEvent.CpuNow -> DynamicProfileState.cpuNow.value = event.snapshot
 
+            is DaemonEvent.Cpufreq -> DynamicProfileState.cpufreq.value = event.snapshot
+
             is DaemonEvent.Battery -> DynamicProfileState.batteryHealth.value = event.snapshot
 
             is DaemonEvent.Alert -> {

@@ -51,7 +51,12 @@ the catalog guard.
    boost lasts ~3–10 s and an app-launch boost ~40 s (measured 2026-11-24;
    MIUI *restores the previous floor* on release), while adb-driven sessions
    can run floor-less. Always use the live `scaling_min_freq`, never a
-   hardcoded floor.
+   hardcoded floor. Every profile declares both per-policy floors (576000
+   little / 652800 big on this build); the kernel advertises a 300000 OPP
+   but has never selected it, so it is not written. A profile floor below the
+   active QoS is staged **once** underneath it (the kernel restores the
+   requested policy min when the boost releases); a routine plan must not
+   rewrite it every tick.
 2. **Max ≥ floor** — a `scaling_max_freq` below the live `scaling_min_freq`
    is silently clamped by the kernel. The engine plans it as `Locked` and
    retries once after a transient boost decays; do not write a value that can
@@ -59,7 +64,10 @@ the catalog guard.
    verified engine write (`written`): a cap/floor the engine itself set is
    raised/lowered on a profile switch, while a stricter live thermal/QoS cap
    still wins. Never remove that distinction: without it, Power Save → Game
-   and sleep → wake silently keep the old cap.
+   and sleep → wake silently keep the old cap. A cap that rose **above** the
+   last verified write is an MIUI floor clamp, not a thermal cap: restore it
+   to the profile value. A pack that writes `policyN.scaling_max_freq`
+   without `policyN.scaling_min_freq` must be rejected by the parser.
 3. **Single writer** — all writes go through the daemon (or the CLI while the
    service is off). The app never writes sysfs/proc directly.
 4. **Harmony guard** — only Free/Baseline catalog nodes; `guard_path` rejects
@@ -76,7 +84,10 @@ the catalog guard.
    IMEs and permission dialogs are overlays. A real `last_fg` always wins over
    `last_real` for config/unlock decisions. `user_present` implies the panel
    is on; set `screen_on` there so a dropped `ACTION_SCREEN_ON` cannot pin the
-   sleep profile for the rest of the session.
+   sleep profile for the rest of the session. Both `screen on` and
+   `user_present` must re-evaluate immediately; waiting for the foreground
+   watcher leaves the sleep profile in place for up to 12 s when the
+   foreground package did not change (e.g. our own UI on the lock screen).
 6. **Multi-window** — `ProcessMonitor` is silent for a real split on this
    build. Use the `dumpsys window` probe (`visible=true
    mode=split-screen-primary|secondary` + `A=<uid>:<pkg>`), on foreground
@@ -190,13 +201,13 @@ the catalog guard.
 | `src/engine/thermal_log.rs` | `mi_thermald` dump parser |
 | `src/engine/crypt.rs` | AES-128-CBC encrypt/decrypt for thermal configs |
 | `src/platform.rs` | process runner with timeout/backpressure |
-| `src/engine/plan.rs` + `plan/` | plan, statuses, kernel-invariant pair checks, write order |
+| `src/engine/plan.rs` + `plan/` | plan, statuses, kernel-invariant pair checks, write order (`plan/freq.rs` owns the staged floor / floor-clamped cap ownership rules) |
 | `src/engine/validate.rs` | per-kind validation; MIUI 14 max-vs-floor lock |
 | `src/engine/readback.rs` | read-back rules + snapshot normalization |
 | `src/engine/apply/` | apply/restore/verify + atomic store |
 | `src/daemon/` | arbiter, worker, watchers, bridge, settings, env, stats, power |
 | `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history |
-| `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / battery-health parsers |
+| `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / battery-health parsers |
 | `src/daemon/insight.rs` | on-demand insight jobs + wakeup mark baseline |
 | `src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
 | `src/daemon/hibernate.rs` | opt-in background-app hibernation |
@@ -204,7 +215,7 @@ the catalog guard.
 | `src/daemon/bridge/animation.rs` | captured animation-scale hold |
 | `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
-| `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection) |
+| `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection; screen-on repair only after the MIUI QoS is released) |
 | `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
 | `src/daemon/bridge/holds/dev_options.rs` | per-app developer-options/adb hold state |
@@ -358,6 +369,15 @@ soft apply/unapply via `nsenter` + `ctl.restart zygote`, disable/restore
 flows, and the per-app developer-options spoof (adb dropped on engage,
 restored on leave). Evidence: `docs/PRIVACY.md`, `docs/HISTORY.md`.
 
+0.14.0 (2026-12-05) verified the CPU-floor lifecycle on the custom 4.14.206
+kernel: Balance writes 1708800/1939200 with the 576/652 floor staged under
+MIUI's 1612800/1843200 QoS; screen-off Sleep runs `powersave` at 576/652
+with `sconfig=63`; waking while locked re-applies Balance in under 3 s;
+Power Save → Balance raises 1612800/1843200 → 1708800/1939200; Game
+`performance` writes 1804800/2304000; Service OFF restore is 18/18 with
+`sconfig=0` and `active=null`. `insight cpufreq` was exercised on the real
+`time_in_state` nodes. No reboot; the service was left OFF.
+
 ## Known open items
 
 - Power usage is read-only and battery-side: while charging, W is net into
@@ -404,7 +424,7 @@ restored on leave). Evidence: `docs/PRIVACY.md`, `docs/HISTORY.md`.
   leave. Start-up checks in `Application.onCreate` may race the
   `am_proc_start` pre-arm.
 - Battery insight + battery care (0.13 candidate) is **host-verified only**
-  (329 unit, 26 E2E, 64 Kotlin). Device E2E still needs the MIUI
+  (338 unit, 28 E2E, 66 Kotlin). Device E2E still needs the MIUI
   `dumpsys batterystats` shape, alert notifications, hibernation foreground
   detection and Wi-Fi keep. Design/matrix: `docs/BATTERY-INSIGHT.md`;
   checklist: `docs/DEVICE-E2E.md`. The daemon never samples insight on a

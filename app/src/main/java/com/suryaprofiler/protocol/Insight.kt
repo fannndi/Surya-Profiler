@@ -53,6 +53,27 @@ data class CpuNowSnapshot(
     val rows: List<CpuRow>,
 )
 
+data class FreqState(
+    val khz: Int,
+    val ticks: Long,
+    val pct: Double,
+)
+
+data class PolicyResidency(
+    val policy: String,
+    val lowestKhz: Int?,
+    val liveMinKhz: Int?,
+    val currentKhz: Int?,
+    val atFloorPct: Double,
+    val totalTicks: Long,
+    val states: List<FreqState>,
+)
+
+data class CpufreqSnapshot(
+    val little: PolicyResidency?,
+    val big: PolicyResidency?,
+)
+
 data class BatteryHealthSnapshot(
     val healthCode: Int?,
     val health: String?,
@@ -142,6 +163,41 @@ object InsightParse {
         return CpuNowSnapshot(
             elapsedMs = s.optLong("elapsed_ms"),
             rows = rows,
+        )
+    }
+
+    fun cpufreq(ev: JSONObject): CpufreqSnapshot? {
+        val s = ev.optJSONObject("snapshot") ?: return null
+        return CpufreqSnapshot(
+            little = residency(s.optJSONObject("little")),
+            big = residency(s.optJSONObject("big")),
+        )
+    }
+
+    private fun residency(o: JSONObject?): PolicyResidency? {
+        if (o == null) return null
+        val states = o.optJSONArray("states")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val row = arr.optJSONObject(i) ?: continue
+                    add(
+                        FreqState(
+                            khz = row.optInt("khz"),
+                            ticks = row.optLong("ticks"),
+                            pct = row.optDouble("pct"),
+                        ),
+                    )
+                }
+            }
+        } ?: emptyList()
+        return PolicyResidency(
+            policy = o.optString("policy", "?"),
+            lowestKhz = o.intOrNull("lowest_khz"),
+            liveMinKhz = o.intOrNull("live_min_khz"),
+            currentKhz = o.intOrNull("current_khz"),
+            atFloorPct = o.optDouble("at_floor_pct"),
+            totalTicks = o.optLong("total_ticks"),
+            states = states,
         )
     }
 

@@ -17,6 +17,19 @@ use std::sync::atomic::Ordering;
 /// Log lines handed to the app with every `diag` reply (display only).
 const RECENT_LOG_LINES: usize = 120;
 
+/// Lowest advertised CPU OPP per policy (MHz, read-only). The kernel is the
+/// authority: a floor below this would never be selected.
+fn lowest_opps() -> (Option<u32>, Option<u32>) {
+    let one = |policy: u8| {
+        crate::engine::probe::read(&format!(
+            "/sys/devices/system/cpu/cpufreq/policy{policy}/scaling_available_frequencies"
+        ))
+        .and_then(|s| s.split_whitespace().next()?.parse::<u32>().ok())
+        .map(|khz| khz / 1000)
+    };
+    (one(0), one(6))
+}
+
 impl Runtime {
     pub(super) fn on_command(&mut self, cmd: Command) -> bool {
         match cmd {
@@ -122,6 +135,14 @@ impl Runtime {
                 if cfg.enabled && !self.restoring {
                     let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
                 }
+                // A wake must leave the sleep profile immediately; waiting
+                // for the foreground watcher lets a 12 s supervisor tick keep
+                // the screen-on device in the powersave/sleep profile when
+                // the foreground package did not change (e.g. our own UI).
+                // Screen-off still uses the grace timer below.
+                if on {
+                    self.evaluate("screen", None);
+                }
             }
             Command::UserPresent => {
                 self.resume_completed_restore();
@@ -145,6 +166,10 @@ impl Runtime {
                 if cfg.enabled && !self.restoring {
                     let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
                 }
+                // The panel is on and the keyguard is gone; re-evaluate now
+                // so a mapped app (or the base) replaces the sleep profile
+                // even when the foreground package is unchanged.
+                self.evaluate("unlock", None);
             }
             Command::Fg { pkg } => self.on_fg(pkg),
             Command::SetBase { profile } => {
@@ -162,6 +187,12 @@ impl Runtime {
             }
             Command::Diag => {
                 let (storage_life, storage_eol) = crate::engine::env::storage_health();
+                let profile_floors = self
+                    .active
+                    .as_deref()
+                    .and_then(|id| super::freq_audit::desired_floors(&self.state_dir, id));
+                let msm_floors = observer::read_floors();
+                let lowest = lowest_opps();
                 let diag = DiagInfo {
                     version: VERSION,
                     pid: std::process::id(),
@@ -178,6 +209,12 @@ impl Runtime {
                     reason: self.reason.clone(),
                     scenario: Some(self.scenario.as_label().to_string()),
                     floor_regime: self.floor_regime.map(|r| r.as_label().to_string()),
+                    profile_floor_little_mhz: profile_floors.map(|f| f.little_khz / 1000),
+                    profile_floor_big_mhz: profile_floors.map(|f| f.big_khz / 1000),
+                    msm_floor_little_mhz: msm_floors.map(|f| f.little_khz / 1000),
+                    msm_floor_big_mhz: msm_floors.map(|f| f.big_khz / 1000),
+                    lowest_opp_little_mhz: lowest.0,
+                    lowest_opp_big_mhz: lowest.1,
                     watchers: Watchers {
                         fg: self
                             .fg_watcher

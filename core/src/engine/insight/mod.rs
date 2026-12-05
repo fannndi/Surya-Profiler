@@ -7,11 +7,13 @@
 
 pub mod battery;
 pub mod batterystats;
+pub mod cpufreq;
 pub mod cpunow;
 pub mod wakeups;
 
 pub use battery::BatteryHealthSnapshot;
 pub use batterystats::{DrainRow, TopDrainSnapshot};
+pub use cpufreq::{CpufreqSnapshot, FreqState, PolicyResidency};
 pub use cpunow::{CpuNowSnapshot, CpuRow};
 pub use wakeups::{WakeupRow, WakeupSnapshot};
 

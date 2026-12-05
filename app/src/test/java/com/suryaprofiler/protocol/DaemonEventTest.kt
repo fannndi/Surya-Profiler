@@ -76,6 +76,41 @@ class DaemonEventTest {
         assertEquals(79, diag.env?.batteryPct)
     }
 
+    @Test fun parsesCpufreqInsight() {
+        val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"cpufreq","snapshot":{
+                   "little":{"policy":"policy0","lowest_khz":300000,
+                     "live_min_khz":576000,"current_khz":576000,
+                     "at_floor_pct":90.0,"total_ticks":1000,
+                     "states":[{"khz":576000,"ticks":900,"pct":90.0}]},
+                   "big":{"policy":"policy6","lowest_khz":300000,
+                     "live_min_khz":652800,"current_khz":652800,
+                     "at_floor_pct":80.0,"total_ticks":1000,
+                     "states":[{"khz":652800,"ticks":800,"pct":80.0}]}}}""",
+            ),
+        ) as DaemonEvent.Cpufreq
+        assertEquals("policy0", ev.snapshot.little?.policy)
+        assertEquals(576000, ev.snapshot.little?.liveMinKhz)
+        assertEquals(90.0, ev.snapshot.little?.atFloorPct)
+        assertEquals(652800, ev.snapshot.big?.states?.first()?.khz)
+    }
+
+    @Test fun parsesDiagFloorFields() {
+        val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"diag","diag":{
+                   "pid":7,"config":{"enabled":true,"dynamic":true,"base_profile":"balance"},
+                   "profile_floor_little_mhz":576,"profile_floor_big_mhz":652,
+                   "msm_floor_little_mhz":1612,"msm_floor_big_mhz":1843,
+                   "lowest_opp_little_mhz":300,"lowest_opp_big_mhz":300}}""",
+            ),
+        ) as DaemonEvent.Diag
+        assertEquals(576, ev.diag?.profileFloorLittleMhz)
+        assertEquals(1612, ev.diag?.msmFloorLittleMhz)
+        assertEquals(300, ev.diag?.lowestOppBigMhz)
+    }
+
     @Test fun parsesUnknownWithoutCrashing() {
         val ev = DaemonEvent.parse(JSONObject("""{"event":"future_thing","x":1}"""))
         assertTrue(ev is DaemonEvent.Unknown)

@@ -1912,3 +1912,52 @@ service stayed OFF and the app config was seeded `enabled=false`.
   detection, Wi-Fi keep, and the full `docs/DEVICE-E2E.md` 0.13 checklist.
   The stock-capture quiescence wait only applies to a first capture (the
   audit state dir already had `stock.json`), so it remains host-tested.
+
+## 0.14.0 CPU floor lifecycle — 2026-12-05
+
+Device: POCO X3 NFC (`surya`), MIUI 14 `V14.0.2.0.SJGIDXM`, Android 12,
+**custom kernel `4.14.206-perf-gff0e679cff6e`**, APatch root. No reboot was
+performed; the service was left OFF with the stock pack restored.
+
+### Evidence before the change
+
+- `policy0/6.cpuinfo_min_freq` and `scaling_available_frequencies` advertise
+  `300000`, but `time_in_state` showed `300000 = 0` (little) and `1` (big)
+  ticks. The lowest **used** OPP is `576000 / 652800`; 0.14.0 therefore
+  keeps those floors and does not hardcode 300 MHz.
+- Live screen-on: `msm_performance.cpu_min_freq = 0:1612800 … 6:1843200`,
+  `scaling_min_freq = 1612800/1843200`, `sched_boost = 1`, PowerKeeper
+  `mPowerMode=3` (saving) while charging. This is MIUI's interaction-scoped
+  QoS; it is never written.
+- Bug: little `scaling_max_freq` was **1612800** while Balance wanted
+  **1708800**; `state.json` still had the Sleep cap (`1017600`). The floor
+  clamp had raised the live cap and the old plan accepted it as an external
+  stricter cap.
+
+### Fixes verified
+
+- **Staged floor:** applying Balance wrote `scaling_min_freq=576000` /
+  `652800` even though live read back `1612800/1843200`. The engine recorded
+  the staged value in `state.written` and did not rewrite it on every plan.
+- **Cap restore:** Power Save → Balance wrote
+  `policy0.scaling_max_freq 1612800 → 1708800` and
+  `policy6.scaling_max_freq 1843200 → 1939200` (verified). Game writes
+  `performance` and `1804800/2304000`.
+- **Screen-off Sleep:** after the 10 s grace, `policy0/6` ran `powersave`
+  with min/max `576000/1017600` and `652800/1324800`, `msm_performance` all
+  zero, `sconfig=63`, `active=sleep`. `scaling_cur_freq` sat at the floor.
+- **Wake while locked:** `screen on` re-evaluated immediately; Balance
+  (`schedutil`, max `1708800/1939200`) replaced Sleep in under 3 s without
+  waiting for the next supervisor tick and without unlocking.
+- **Service OFF:** `restore` 18/18 written/verified, all holds OK,
+  `sconfig=0`, `active=null`, `last_mode=restore`, stock caps
+  `1804800/2304000`, `written={}`.
+- **Residency insight:** `surya-prof insight cpufreq` parsed the real
+  `time_in_state` nodes (little `576000` 49.0%, `1248000` 37.1%, `300000`
+  0.0%; big `652800` 54.2%, `979200` 29.4%, `300000` 0.0%).
+- **Host:** 338 Rust unit, 28 daemon E2E (including the new
+  `daemon_freq_floor` release test and the wake-while-locked test), 66
+  Kotlin JVM; fmt/clippy/architecture/asset lockstep clean.
+
+The audit device still runs the custom 4.14.206 kernel; the stock 4.14.190
+evidence remains the reference for OPP names and the MIUI floor tiers.

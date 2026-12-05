@@ -321,3 +321,25 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
 - **Audit device kernel was 4.14.206 (custom).** Re-verify the 4.14.190
   stock-kernel evidence after returning to stock; no reboot was performed in
   this audit.
+
+## 0.14.0 CPU floor follow-ups (2026-12-05)
+
+- **300000 is advertised but never used.** `scaling_available_frequencies`
+  and `cpuinfo_min_freq` list it on both policies, while `time_in_state` shows
+  0/1 ticks. 0.14.0 uses the lowest *used* OPP (576000/652800) and does not
+  write 300000. Revisit only if the kernel or MIUI starts selecting it.
+- **MIUI QoS still wins while held.** The app can stage its floor underneath
+  the boost and repair a stale floor after release, but it cannot lower an
+  active `msm_performance` floor without violating hard rule 1.
+- **Game governor `performance` is logical, not benchmarked.** It pins at the
+  full caps and the Game thermal config limits sustained heat; if a future
+  session shows thermal throttling hurting FPS, switch Game to `schedutil`
+  with `hispeed=max` and load 80/75 (one-line pack change, no reboot).
+- **Power Save/Sleep `powersave` pins at the floor.** That is intentional for
+  battery; a user who wants a responsive Power Save can use Balance. A
+  screen-off media stress test would be the next check if audio glitches.
+- **Wake evaluation** now runs on `screen on`/`user_present`; the old
+  12 s supervisor window is gone. If MIUI emits both events plus a foreground
+  event, the rapid evaluates are coalesced by the worker.
+- **Battery insight/care device matrix** is still pending (separate 0.13
+  checklist); 0.14.0 only adds the read-only `cpufreq` insight.

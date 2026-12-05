@@ -13,7 +13,7 @@ use crate::daemon::power::{PowerBucket, PowerSample, PowerSnapshot};
 use crate::daemon::stats::StatEntry;
 use crate::engine::env::EnvSnapshot;
 use crate::engine::insight::{
-    BatteryHealthSnapshot, CpuNowSnapshot, TopDrainSnapshot, WakeupSnapshot,
+    BatteryHealthSnapshot, CpuNowSnapshot, CpufreqSnapshot, TopDrainSnapshot, WakeupSnapshot,
 };
 use serde::{Deserialize, Serialize};
 
@@ -114,6 +114,8 @@ pub enum Event {
     TopDrain { snapshot: Box<TopDrainSnapshot> },
     /// `/proc` CPU-use snapshot over ~2 s (read-only, on demand).
     CpuNow { snapshot: Box<CpuNowSnapshot> },
+    /// `time_in_state` CPU frequency residency (read-only, on demand).
+    Cpufreq { snapshot: Box<CpufreqSnapshot> },
     /// `dumpsys battery` health snapshot (read-only, on demand).
     Battery {
         snapshot: Box<BatteryHealthSnapshot>,
@@ -227,6 +229,21 @@ pub struct DiagInfo {
     /// Floor regime at the last observation (pin/boost/floorless).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floor_regime: Option<String>,
+    /// Active profile's requested per-policy CPU floor (MHz).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_floor_little_mhz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile_floor_big_mhz: Option<u32>,
+    /// MIUI `msm_performance.cpu_min_freq` per-policy floor (MHz).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msm_floor_little_mhz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub msm_floor_big_mhz: Option<u32>,
+    /// Lowest CPU OPP advertised by the kernel (MHz, read-only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowest_opp_little_mhz: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lowest_opp_big_mhz: Option<u32>,
     /// UFS health (read-only): `life_time_estimation_a` / `eol_info` raw hex.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub storage_life: Option<String>,

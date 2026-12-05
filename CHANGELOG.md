@@ -4,6 +4,60 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.14.0 — 2026-12-05 (per-profile CPU floors + wake audit)
+
+### CPU floor lifecycle
+
+- **Every profile owns both per-policy floors.** The pack parser rejects a
+  `policyN.scaling_max_freq` without its `policyN.scaling_min_freq`; the
+  shipped floors stay at the device's lowest *used* OPP (576000 little /
+  652800 big). The kernel advertises a 300000 OPP on this build but has never
+  selected it, so 0.14.0 does not hardcode or write it.
+- **Masked floor staging.** MIUI's `msm_performance` QoS raises the live
+  `scaling_min_freq` during a wake/launch boost. `FreqMin` now writes the
+  profile floor once underneath that QoS (the kernel keeps the requested
+  policy min and exposes it when the boost releases), then stops rewriting;
+  without this a routine plan accepted the boost as “external wins” and the
+  lower floor was never installed.
+- **Floor-clamped cap restore.** An MIUI boost also clamps
+  `scaling_max_freq` up to the live floor. A cap that rose above the engine's
+  last verified write is now restored to the profile value; a cap below that
+  write remains thermal/QoS and still wins. This fixes the little cluster
+  staying at 1612800 after waking from Sleep instead of Balance's 1708800.
+- **Governor matrix.** Power Save and Sleep use `powersave` at the floor;
+  Balance uses `schedutil`; Game uses `performance` pinned at the full caps
+  (the Game thermal config still caps the policy max). Balance's hidden
+  little-cluster colocation floor drops from 1248000 to the stock 740000.
+- **Screen-on release audit.** The floor audit still never fights an active
+  MIUI QoS. Once `msm_performance.cpu_min_freq` is zero (floorless), a stale
+  higher `scaling_min_freq` is repaired through a forced reconcile after the
+  grace, instead of waiting for a 30-minute watchdog.
+- **Wake is immediate.** `screen on` and `user_present` now re-evaluate at
+  once. A wake no longer waits up to 12 s in the Sleep profile when the
+  foreground package did not change (for example, our own UI on the lock
+  screen).
+
+### Diagnostics / insight
+
+- `diag` carries the active profile's requested floors, the live MIUI
+  `msm_performance` floor and the lowest advertised OPP; Diagnostics shows
+  “MIUI is holding the CPU floor” when applicable.
+- New on-demand `insight cpufreq` reads `policy{0,6}/stats/time_in_state`
+  and reports per-frequency residency plus the share at the live floor.
+  Diagnostics gains a “CPU frequency residency” card. Read-only, no timer,
+  no new dependency.
+
+### Verification
+
+- **338 Rust unit tests, 28 daemon E2E, 66 Kotlin JVM tests**; fmt/clippy/
+  architecture/asset lockstep clean.
+- Device (surya, MIUI 14, custom 4.14.206 kernel, no reboot): Balance
+  1708800/1939200 with the floor staged under MIUI's 1612800/1843200 QoS;
+  screen-off Sleep `powersave` 576/652 + `sconfig=63`; wake while locked
+  re-applied Balance in under 3 s; Power Save → Balance raised
+  1612800/1843200 → 1708800/1939200; Game `performance` 1804800/2304000;
+  Service OFF restore 18/18, `sconfig=0`, `active=null`, stock caps.
+
 ## 0.13.0 — 2026-12-05 (battery insight + care + audit hardening)
 
 ### Audit hardening (2026-12-05)

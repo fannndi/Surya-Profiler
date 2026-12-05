@@ -846,3 +846,31 @@ Sumber: 95 entri katalog MiFineTune diprobe ulang di device (root).
 ## Catalog paths missing on MIUI 14
 
 Tidak ada. Semua 95 path ada.
+
+---
+
+## 2026-12-05 — 0.14.0 floor correction (custom 4.14.206 audit kernel)
+
+- The kernel advertises `300000` in `scaling_available_frequencies` and
+  `cpuinfo_min_freq` on both policies, but `time_in_state` never selects it
+  (`0` little / `1` big tick). The packs keep the lowest **used** OPP,
+  `576000` little and `652800` big. Do not hardcode 300000 without a device
+  that actually uses it.
+- The screen-on QoS is still MIUI's: live `msm_performance.cpu_min_freq`
+  read `1612800/1843200` while PowerKeeper was in `mPowerMode=3` and the
+  device was charging. It is interaction/power-mode scoped, never written by
+  Surya Profiler.
+- Writing the profile floor under the QoS is effective underneath it: the
+  engine staged `scaling_min_freq=576000/652800` while live read back
+  `1612800/1843200`. The kernel exposes the requested value when the QoS
+  releases; no repeated writes are needed.
+- A cap raised by the floor clamp is not an external thermal cap. The audit
+  proved the difference: `state.written.policy0.scaling_max_freq=1017600`
+  (Sleep) and live `1612800` while Balance wanted `1708800`; 0.14.0 restored
+  the cap to `1708800`/`1939200`.
+- Screen-off Sleep (`powersave`) sat at `576000/652800`, with MIUI's
+  `msm_performance` all-zero and `sconfig=63`. Waking while locked replaced
+  Sleep with Balance in under 3 s (the daemon now re-evaluates on
+  `screen on`/`user_present`, not only on a foreground event).
+- Service OFF restored 18/18 keys, all holds OK, `sconfig=0`,
+  `active=null`, stock caps `1804800/2304000`; no reboot.

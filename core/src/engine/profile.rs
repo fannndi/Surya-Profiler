@@ -50,6 +50,19 @@ pub fn parse_profiles(json: &str) -> Result<ProfilesFile, String> {
         if !ids.insert(p.id.as_str()) {
             return Err(format!("duplicate profile id '{}'", p.id));
         }
+        // A cap without a floor would inherit the previous profile's floor
+        // (or MIUI's), so the "lowest frequency when idle" promise would be
+        // silently lost on a profile switch. Require the pair per policy.
+        for scope in ["policy0", "policy6"] {
+            let max_key = format!("{scope}.scaling_max_freq");
+            let min_key = format!("{scope}.scaling_min_freq");
+            if p.params.contains_key(&max_key) && !p.params.contains_key(&min_key) {
+                return Err(format!(
+                    "profile '{}' sets {max_key} without {min_key} (per-policy floor required)",
+                    p.id
+                ));
+            }
+        }
     }
     Ok(file)
 }

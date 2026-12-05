@@ -1161,6 +1161,45 @@ fn clean_releases_input_suspend_hold_without_a_daemon() {
 }
 
 #[test]
+fn wake_while_locked_leaves_the_sleep_profile_immediately() {
+    let dir = tmp("wake-reapply");
+    let cfg = dir.join("config.json");
+    std::fs::write(
+        &cfg,
+        r#"{"schema":3,"enabled":true,"dynamic":true,"base_profile":"balance"}"#,
+    )
+    .unwrap();
+    let mut d = Daemon::spawn_env(&dir, &cfg, &[("SURYAPROFILER_SLEEP_DELAY_MS", "100")]);
+    d.send(json!({"cmd":"hello"}));
+    d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
+    d.send(json!({"cmd":"screen","on":true,"locked":false}));
+    d.send(json!({"cmd":"fg","pkg":"com.whatsapp"}));
+    d.wait_for(
+        |v| v["event"] == "applied" && v["profile"] == "balance",
+        Duration::from_secs(10),
+    );
+
+    d.send(json!({"cmd":"screen","on":false,"locked":true}));
+    d.wait_for(
+        |v| v["event"] == "applied" && v["profile"] == "sleep",
+        Duration::from_secs(5),
+    );
+
+    // Wake with the keyguard still up: the base must replace Sleep now,
+    // not on the next 12 s supervisor tick.
+    d.send(json!({"cmd":"screen","on":true,"locked":true}));
+    let applied = d.wait_for(
+        |v| v["event"] == "applied" && v["profile"] == "balance",
+        Duration::from_secs(5),
+    );
+    assert_eq!(applied["reason"], "locked");
+
+    d.send(json!({"cmd":"shutdown"}));
+    let _ = d.wait_for(|v| v["event"] == "bye", Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn user_present_forces_screen_on() {
     let dir = tmp("user-present-screen");
     let cfg = dir.join("config.json");

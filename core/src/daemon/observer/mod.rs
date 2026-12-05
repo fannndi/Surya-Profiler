@@ -22,7 +22,7 @@ use crate::engine::thermal_scenario as tsc;
 
 mod probe;
 
-pub use probe::observe;
+pub use probe::{observe, read_floors};
 
 /// Usage scenario label stored in Power buckets (stable, short strings).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

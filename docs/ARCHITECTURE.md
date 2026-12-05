@@ -51,7 +51,7 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
 | `core/src/daemon/bridge/downscale/` | per-app render scale: AOSP `cmd game downscale`, prior capture, restore |
 | `core/src/daemon/bridge/display/` | optional global display presets: exact 20:9 `wm size`/density, capture/restore |
 | `core/src/daemon/power/` | read-only 3 s/30 s power sampler, one-minute buckets, peaks, JSONL history |
-| `core/src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / battery-health parsers |
+| `core/src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / battery-health parsers |
 | `core/src/daemon/insight.rs` | on-demand insight jobs (threads, wakeup mark, dumpsys parsing) |
 | `core/src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
 | `core/src/daemon/hibernate.rs` | opt-in background-app hibernation (`am kill`/`force-stop`) |

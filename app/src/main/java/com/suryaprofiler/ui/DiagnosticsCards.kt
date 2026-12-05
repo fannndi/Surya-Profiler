@@ -107,7 +107,7 @@ internal fun DaemonCard(diag: DiagInfo?) {
 }
 
 @Composable
-internal fun EnvCard(env: EnvSnapshot?) {
+internal fun EnvCard(env: EnvSnapshot?, diag: DiagInfo?) {
     SectionCard("Environment") {
         if (env == null) {
             Text("Waiting for the first sample (30 s cadence)…", style = MaterialTheme.typography.bodySmall)
@@ -128,6 +128,20 @@ internal fun EnvCard(env: EnvSnapshot?) {
             fmtPairMhz(env.littleMinMhz, env.bigMinMhz) +
                 " · " + (env.littleGovernor ?: "?") + "/" + (env.bigGovernor ?: "?"),
         )
+        KV("Profile floor", fmtPairMhz(diag?.profileFloorLittleMhz, diag?.profileFloorBigMhz))
+        KV("MIUI floor", fmtPairMhz(diag?.msmFloorLittleMhz, diag?.msmFloorBigMhz))
+        KV("Lowest OPP", fmtPairMhz(diag?.lowestOppLittleMhz, diag?.lowestOppBigMhz))
+        if (diag?.msmFloorLittleMhz?.let { m ->
+                diag.profileFloorLittleMhz?.let { p -> m > p }
+            } == true
+        ) {
+            Text(
+                "MIUI is holding the CPU floor above the profile; it releases on its own " +
+                    "and the audit then restores the profile floor.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
         KV("GPU MHz", env.gpuFreqMhz?.let { "$it" } ?: "—")
         KV("Storage written", env.storageWrittenKb?.let { String.format(Locale.US, "%.1f GB", it / 1_000_000.0) } ?: "—")
         KV("GPU busy", env.gpuBusyPct?.let { "$it%" } ?: "—")

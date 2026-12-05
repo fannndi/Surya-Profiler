@@ -1,6 +1,7 @@
 package com.suryaprofiler.dynamic
 
 import com.suryaprofiler.protocol.BatteryHealthSnapshot
+import com.suryaprofiler.protocol.CpufreqSnapshot
 import com.suryaprofiler.protocol.CpuNowSnapshot
 import com.suryaprofiler.protocol.DiagInfo
 import com.suryaprofiler.protocol.EnvSnapshot
@@ -110,6 +111,7 @@ object DynamicProfileState {
     val wakeups = MutableStateFlow<WakeupsSnapshot?>(null)
     val topDrain = MutableStateFlow<TopDrainSnapshot?>(null)
     val cpuNow = MutableStateFlow<CpuNowSnapshot?>(null)
+    val cpufreq = MutableStateFlow<CpufreqSnapshot?>(null)
     val batteryHealth = MutableStateFlow<BatteryHealthSnapshot?>(null)
 
     /** Newest alerts (oldest first, capped). */
@@ -130,6 +132,7 @@ object DynamicProfileState {
         wakeups.value = null
         topDrain.value = null
         cpuNow.value = null
+        cpufreq.value = null
         batteryHealth.value = null
     }
 

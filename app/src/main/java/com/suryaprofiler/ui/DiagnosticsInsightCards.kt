@@ -14,7 +14,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.suryaprofiler.dynamic.AlertEvent
 import com.suryaprofiler.protocol.BatteryHealthSnapshot
+import com.suryaprofiler.protocol.CpufreqSnapshot
 import com.suryaprofiler.protocol.CpuNowSnapshot
+import com.suryaprofiler.protocol.PolicyResidency
 import com.suryaprofiler.protocol.TopDrainSnapshot
 import com.suryaprofiler.protocol.WakeupsSnapshot
 import java.util.Locale
@@ -26,6 +28,7 @@ internal fun InsightActionsCard(
     onMark: () -> Unit,
     onTopDrain: () -> Unit,
     onCpuNow: () -> Unit,
+    onCpufreq: () -> Unit,
     onBattery: () -> Unit,
 ) {
     SectionCard("Insight (read-only)") {
@@ -41,7 +44,13 @@ internal fun InsightActionsCard(
             TextButton(onClick = onWakeups) { Text("Wake") }
             TextButton(onClick = onMark) { Text("Mark") }
             TextButton(onClick = onTopDrain) { Text("Drain") }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             TextButton(onClick = onCpuNow) { Text("CPU") }
+            TextButton(onClick = onCpufreq) { Text("Freq") }
             TextButton(onClick = onBattery) { Text("Battery") }
         }
     }
@@ -141,6 +150,55 @@ internal fun CpuNowCard(snapshot: CpuNowSnapshot?) {
         }
     }
 }
+
+@Composable
+internal fun CpufreqCard(snapshot: CpufreqSnapshot?) {
+    SectionCard("CPU frequency residency") {
+        if (snapshot == null) {
+            Text("Tap Freq to read time_in_state.", style = MaterialTheme.typography.bodySmall)
+            return@SectionCard
+        }
+        Text(
+            "Share of time since boot. A low at-floor share means the CPU is " +
+                "not reaching the profile floor.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        PolicyRows("little", snapshot.little)
+        PolicyRows("big", snapshot.big)
+    }
+}
+
+@Composable
+private fun PolicyRows(label: String, p: PolicyResidency?) {
+    if (p == null) return
+    Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Text(
+            "floor ${fmtKhz(p.liveMinKhz)} · at floor ${fmtNum(p.atFloorPct)}%",
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = FontFamily.Monospace,
+        )
+    }
+    Text(
+        "lowest ${fmtKhz(p.lowestKhz)} · now ${fmtKhz(p.currentKhz)}",
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    p.states.forEach { s ->
+        Row(Modifier.fillMaxWidth().padding(top = 1.dp)) {
+            Text(fmtKhz(s.khz), Modifier.weight(1f), style = MaterialTheme.typography.labelSmall)
+            Text(
+                "${fmtNum(s.pct)}%",
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+    }
+}
+
+private fun fmtKhz(khz: Int?): String =
+    if (khz == null) "—" else String.format(Locale.US, "%.1f GHz", khz / 1_000_000.0)
 
 @Composable
 internal fun BatteryHealthCard(snapshot: BatteryHealthSnapshot?) {

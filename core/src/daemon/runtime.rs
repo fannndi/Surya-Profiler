@@ -143,6 +143,11 @@ impl Runtime {
                     snapshot: Box::new(snapshot),
                 });
             }
+            InsightPayload::Cpufreq(snapshot) => {
+                self.publisher.emit(&Event::Cpufreq {
+                    snapshot: Box::new(snapshot),
+                });
+            }
             InsightPayload::Battery(snapshot) => {
                 self.publisher.emit(&Event::Battery {
                     snapshot: Box::new(snapshot),

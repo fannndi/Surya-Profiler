@@ -187,6 +187,99 @@ fn engine_written_floor_can_be_lowered_by_a_new_profile() {
 }
 
 #[test]
+fn freq_min_is_staged_once_under_a_live_floor() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_min_freq", "576000")]);
+    let probe = fake_probe(); // MIUI screen-on floor 1612800
+    let plan = build_plan(&p, &probe);
+    assert_eq!(
+        plan.ops[0].status,
+        OpStatus::Ok,
+        "the low floor must be written under the QoS once"
+    );
+
+    let written: BTreeMap<String, String> =
+        [("policy0.scaling_min_freq".to_string(), "576000".to_string())]
+            .into_iter()
+            .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(
+        plan.ops[0].status,
+        OpStatus::Unchanged,
+        "after staging, a routine plan must not fight the active floor"
+    );
+}
+
+#[test]
+fn freq_min_profile_switch_stages_the_new_lower_floor() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_min_freq", "576000")]);
+    let probe = fake_probe();
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_min_freq".to_string(),
+        "1017600".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+}
+
+#[test]
+fn freq_max_restores_a_cap_clamped_up_to_the_floor() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "1612800"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1017600".to_string(), // the sleep cap that MIUI clamped up on wake
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+}
+
+#[test]
+fn freq_max_fresh_state_restores_a_floor_clamped_cap() {
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "1612800"),
+    );
+    let plan = build_plan(&p, &probe);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+}
+
+#[test]
+fn freq_max_keeps_a_stricter_external_cap() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "1248000"),
+    );
+    probe.entries.insert(
+        "policy0.scaling_min_freq".into(),
+        entry_state(true, "576000"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1708800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Unchanged);
+}
+
+#[test]
 fn governor_not_available_is_locked() {
     let p = profile(&[("policy0.scaling_governor", "performance")]);
     let plan = build_plan(&p, &fake_probe());

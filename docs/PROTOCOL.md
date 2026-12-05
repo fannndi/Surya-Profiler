@@ -9,8 +9,9 @@
 Protocol version: **4** (`hello.version`); v3 renamed `bypass_*` to
 `input_suspend_*` (old `holds.json` files are read through aliases). v4 adds
 the read-only `insight` command/events, the `alert` event and
-`animation_ok` in `restored`. Kotlin constants:
-`DaemonCommands.PROTOCOL_VERSION`.
+`animation_ok` in `restored`. 0.14.0 adds the `cpufreq` insight kind/event
+and the optional `diag` floor/OPP fields; both are additive v4 fields.
+Kotlin constants: `DaemonCommands.PROTOCOL_VERSION`.
 
 ## Commands
 
@@ -29,7 +30,7 @@ the read-only `insight` command/events, the `alert` event and
 | `stats` | — | transition history + watchdog totals |
 | `power` | `watch: bool`, `window_s?: u64` | power snapshot; `watch=true` also starts live `power_live` samples (default window 24 h, clamped 10 min–7 d) |
 | `power_clear` | — | clear power history + all-time peaks, then reply with an empty snapshot |
-| `insight` | `kind: "wakeups"\|"topdrain"\|"cpunow"\|"battery"`, `mark?: bool` | on-demand read-only snapshot; `mark=true` saves the wakeup baseline instead |
+| `insight` | `kind: "wakeups"\|"topdrain"\|"cpunow"\|"cpufreq"\|"battery"`, `mark?: bool` | on-demand read-only snapshot; `mark=true` saves the wakeup baseline instead |
 
 `set_base` is rejected while a restore is in progress or the service is
 disabled. `restore` closes the bridge gate immediately.
@@ -46,6 +47,7 @@ disabled. `restore` closes the bridge gate immediately.
 | `wakeups` | `snapshot` | kernel wakeup counters (`source`, `base`, `age_s`, `awake_ms`, `rows`) |
 | `top_drain` | `snapshot` | `dumpsys batterystats` power/wake-lock rows (`source`, `unit`, `since`, `total`, `rows`) |
 | `cpu_now` | `snapshot` | ~2 s `/proc` CPU sample (`elapsed_ms`, `rows`) |
+| `cpufreq` | `snapshot` | `time_in_state` residency (`little`/`big`: `at_floor_pct`, `states[]`) |
 | `battery` | `snapshot` | `dumpsys battery` health (`health`, `level`, `temp_c`, `voltage_v`, …) |
 | `alert` | `kind`, `title`, `body`, `notify` | temperature/drain threshold; the app posts the notification when `notify` is true |
 | `power` | `snapshot` | reply to `power`/`power_clear` (`window_s`, `live`, `current_bucket`, `history`, `peaks`) |
@@ -161,7 +163,9 @@ the same name. `mark=true` stores a baseline in `<state_dir>/wakeups-mark.json`;
 a later snapshot subtracts it and reports `base="mark"` + `age_s`. A boot-id
 change invalidates the mark. `top_drain` parses `dumpsys batterystats
 --charged` (`Estimated power use (mAh)`, fallback `All partial wake locks`);
-`cpu_now` samples `/proc/<pid>/{stat,status}` over ~2 s; `battery` parses
+`cpu_now` samples `/proc/<pid>/{stat,status}` over ~2 s; `cpufreq` reads
+`policy{0,6}/stats/time_in_state` plus the policy floor/current nodes and
+reports per-frequency percentages and `at_floor_pct`; `battery` parses
 `dumpsys battery`. The app owns the notification; `alert.notify=false` is an
 informational line (for example a cleared temperature warning).
 
@@ -169,7 +173,9 @@ informational line (for example a cleared temperature warning).
 
 `diag.diag` carries the config, env snapshot, watchers, holds, the newest
 `thermal_events`, `miui_sp_game`, the read-only usage `scenario` +
-`floor_regime` (`floorless`/`pin`/`boost`), storage health (`storage_life`,
+`floor_regime` (`floorless`/`pin`/`boost`), the active profile's
+`profile_floor_*_mhz`, the MIUI `msm_floor_*_mhz`, the lowest advertised
+`lowest_opp_*_mhz`, storage health (`storage_life`,
 `storage_eol`, raw UFS hex), `downscale_held/apps`, `display_held/preset` and
 `recent_logs` — the last ~120 daemon
 log lines (oldest first, `<utc> <tag> [component] message`; `tag`

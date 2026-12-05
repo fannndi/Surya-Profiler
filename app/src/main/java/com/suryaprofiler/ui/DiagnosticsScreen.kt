@@ -46,6 +46,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val wakeups by DynamicProfileState.wakeups.collectAsStateWithLifecycle()
     val topDrain by DynamicProfileState.topDrain.collectAsStateWithLifecycle()
     val cpuNow by DynamicProfileState.cpuNow.collectAsStateWithLifecycle()
+    val cpufreq by DynamicProfileState.cpufreq.collectAsStateWithLifecycle()
     val batteryHealth by DynamicProfileState.batteryHealth.collectAsStateWithLifecycle()
     val alerts by DynamicProfileState.alerts.collectAsStateWithLifecycle()
 
@@ -58,6 +59,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_WAKEUPS))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_TOPDRAIN))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUNOW))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUFREQ))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
         }
     }
@@ -127,7 +129,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                 }
             }
             item(key = "daemon") { DaemonCard(diag) }
-            item(key = "env") { EnvCard(env) }
+            item(key = "env") { EnvCard(env, diag) }
             item(key = "thermal") { ThermalCard(env, diag) }
             item(key = "thermal-events") { ThermalEventsCard(diag?.thermalEvents ?: emptyList()) }
             item(key = "insight") {
@@ -146,6 +148,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     onCpuNow = {
                         DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUNOW))
                     },
+                    onCpufreq = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUFREQ))
+                    },
                     onBattery = {
                         DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
                     },
@@ -154,6 +159,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             item(key = "wakeups") { WakeupsCard(wakeups) }
             item(key = "topdrain") { TopDrainCard(topDrain) }
             item(key = "cpunow") { CpuNowCard(cpuNow) }
+            item(key = "cpufreq") { CpufreqCard(cpufreq) }
             item(key = "battery") { BatteryHealthCard(batteryHealth) }
             item(key = "alerts") { AlertsCard(alerts) }
             item(key = "heal") { HealCard(heals) }

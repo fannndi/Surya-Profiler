@@ -13,14 +13,17 @@ assumption re-audited on:
 
 ## Status
 
-- Rust engine + daemon: **329 unit tests + 26 daemon E2E pass**, clippy/fmt clean.
-- Android app: **64 JVM tests**, builds (`app-debug.apk`) and is device-tested.
-- 2026-12-05 audit hardening: **device-verified** frequency-cap raise
-  (Power Save → Game writes 1804800/2304000), Service OFF stock restore,
-  `apply`/`restore` on the 0.13.0 binary, and a `serve` hello/ping/diag
-  smoke (protocol 4). The full 0.13.0 device checklist is still pending;
-  the audit device also ran a custom 4.14.206 kernel, so re-verify the
-  4.14.190 evidence on stock.
+- Rust engine + daemon: **338 unit tests + 28 daemon E2E pass**, clippy/fmt clean.
+- Android app: **66 JVM tests**, builds (`app-debug.apk`) and is device-tested.
+- 0.14.0 frequency-floor pass (**device-verified 2026-12-05**): every profile
+  declares a per-policy floor; a floor masked by MIUI QoS is staged once and
+  exposed when the boost releases; a cap clamped up to the floor is restored
+  on the next plan; Sleep runs `powersave` at 576/652 kHz with MIUI's floor
+  released; wake/lock re-evaluates immediately instead of waiting for the
+  supervisor. Power Save/Balance/Game apply, Service OFF restore, and the
+  `cpufreq` residency insight were exercised on the 0.14.0 binary (no reboot).
+  The audit device runs a custom 4.14.206 kernel; re-verify the 4.14.190
+  evidence on stock.
 - Battery insight + battery care: **host-only** (device E2E pending; checklist
   in `docs/DEVICE-E2E.md`, matrix in `docs/BATTERY-INSIGHT.md`).
 - Device E2E: **passed 2026-11-26** for v0.11.0 (Power usage: live
@@ -40,7 +43,8 @@ assumption re-audited on:
 | Surface | Behaviour |
 |---|---|
 | Device Profile | 3 cards: Power Save, Balance, Game. Tap = apply + become the universal base. |
-| Sleep | Hidden screen-off profile after a 10 s grace period. |
+| Sleep | Hidden screen-off profile after a 10 s grace period; `powersave` at the 576/652 kHz floor. |
+| CPU floor | Every profile declares both per-policy floors. MIUI's interaction-scoped QoS is never written; the engine stages its floor underneath it, restores a cap clamped up to the boost, and reasserts a stale floor after the QoS releases. |
 | Apps Profile | Map an app to Default / Power Save / Balance / Game while it is in front. |
 | Dynamic Profile | ON = a mapped app overrides the base while it is in front; any unmapped app (including the launcher and Surya Profiler) returns to the base. OFF = base only. |
 | Thread placement | Opt-in (default OFF): while a Game-mapped app is in front, pins the Unity/Unreal main+render threads to the gold cores; restores the captured affinity on leave, screen off, lock and Service OFF. |
@@ -53,9 +57,9 @@ assumption re-audited on:
 | R&D | One global `input_suspend` switch in Settings → Advanced; auto-released on Service OFF. |
 | Custom thermal | Active Device Profile selects a custom encrypted `mi_thermald` config (balance/game/powersave/sleep). The map is generated from the vendor map plus private `sconfig` 60–63; stock MIUI is the fallback. |
 | MIUI thermal awareness | Decodes PowerKeeper scenario IDs/offsets, shows MIUI performance mode, and yields to camera/phone/ARVR/performance while keeping custom thermal for video/game/benchmark. |
-| Diagnostics | Read-only daemon/env/thermal/history/log, MIUI `sconfig`, scenario, caps, cooling states, takeover state and the newest `mi_thermald` throttle events. |
+| Diagnostics | Read-only daemon/env/thermal/history/log, MIUI `sconfig`, scenario, profile/live/MIUI CPU floors, lowest OPP, caps, cooling states, takeover state and the newest `mi_thermald` throttle events. |
 | Power usage | Read-only live charging/usage (mA, battery-side W, voltage, temperature, charger input when exposed), 3 s/30 s sampling, 1-minute history chart (1h/6h/24h), charge sessions, all-time peaks, per-profile and per-app averages. Daemon-owned JSONL history; no charge control. |
-| Battery insight | On-demand read-only wake sources (kernel counters + mark baseline), top battery use (`dumpsys batterystats`, wake-lock fallback), CPU use now (2 s `/proc` sample), battery health (`dumpsys battery`) and temperature/screen-off drain alerts. Nothing is written. |
+| Battery insight | On-demand read-only wake sources (kernel counters + mark baseline), top battery use (`dumpsys batterystats`, wake-lock fallback), CPU use now (2 s `/proc` sample), CPU frequency residency (`time_in_state`), battery health (`dumpsys battery`) and temperature/screen-off drain alerts. Nothing is written. |
 | Battery care | Opt-in temperature warning and drain alert, captured animation-scale hold, selected-app hibernation after screen-off (`am kill`/`force-stop`, protected/foreground/charging skipped) and a screen-off Wi-Fi keeper that only restores a Wi-Fi the user had on. |
 | Privacy system mod | Window-level `FLAG_SECURE` removal (screenshots/recording) and a per-app Developer options/USB-debugging spoof. On-device DEX patch into `/data`, hash-gated to the pinned MIUI build, applied by a bind-mount boot script; no module, no `/system` write. Soft apply/unapply via a zygote restart. See [docs/PRIVACY.md](docs/PRIVACY.md). |
 | Background | Settings shows a live battery-optimization exemption check; `doctor` adds MIUI whitelist/appops/millet checks. |

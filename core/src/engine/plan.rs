@@ -46,45 +46,10 @@ pub struct Plan {
     pub ok: bool,
 }
 
-/// Ordering of writes: framework-safety first (sysctls), CPU governor/freq
-/// last (most impactful; max before min so a raise never reads a stale cap).
-pub fn write_rank(key: &str) -> u8 {
-    if key.starts_with("vm.") {
-        10
-    } else if key.starts_with("net.") {
-        20
-    } else if key.starts_with("kernel.") {
-        30
-    } else if key.starts_with("workqueue.") {
-        40
-    } else if key == "io.scheduler" {
-        // Switching the elevator materializes queue/iosched/*; the owner
-        // must be written before its dependent tunables.
-        45
-    } else if key.starts_with("io.") {
-        50
-    } else if key.starts_with("gpu.") {
-        60
-    } else if key.starts_with("cpuset.") {
-        70
-    } else if key.starts_with("stune.") {
-        80
-    } else if key.contains(".core_ctl.") {
-        90
-    } else if key.ends_with(".scaling_governor") {
-        // The governor materializes its own tunables (schedutil/*); switch it
-        // before writing those nodes, in both directions.
-        95
-    } else if key.contains(".schedutil.") {
-        100
-    } else if key.ends_with(".scaling_max_freq") {
-        120
-    } else if key.ends_with(".scaling_min_freq") {
-        130
-    } else {
-        140
-    }
-}
+mod freq;
+
+use freq::freq_shift_is_ours;
+pub use freq::write_rank;
 
 pub fn build_plan(profile: &Profile, probe: &ProbeData) -> Plan {
     build_plan_with_written(profile, probe, false, &BTreeMap::new())
@@ -161,11 +126,29 @@ pub fn build_plan_with_written(
         // must not swallow a change the engine itself made: when the live
         // value is exactly our last verified write, a new profile may raise
         // (FreqMax) or lower (FreqMin) it again.
+        //
+        // Two extra cases are needed for MIUI's interaction-scoped QoS:
+        // - FreqMin: a higher live floor masks the profile floor, but the
+        //   kernel keeps the requested policy min underneath and restores it
+        //   when the QoS releases. Stage that value once, then stop writing
+        //   (otherwise every plan would fight the active boost).
+        // - FreqMax: an MIUI boost clamps the live cap up to the floor. That
+        //   is not a stricter external cap, so a cap that rose above our last
+        //   write must be restored; a cap below our last write is thermal and
+        //   still wins.
+        let live_min = key
+            .strip_suffix(".scaling_max_freq")
+            .and_then(|scope| probe.entries.get(&format!("{scope}.scaling_min_freq")))
+            .and_then(|s| s.value.as_deref());
         let engine_owns_shift = matches!(e.kind, Kind::FreqMax | Kind::FreqMin)
-            && current
-                .as_deref()
-                .is_some_and(|cur| written.get(key).is_some_and(|w| w.trim() == cur.trim()))
-            && current.as_deref().map(str::trim) != Some(resolved.trim());
+            && freq_shift_is_ours(
+                e.kind,
+                key,
+                current.as_deref(),
+                &resolved,
+                written,
+                live_min,
+            );
 
         let status = match problem {
             Some(msg) => OpStatus::Locked(msg),

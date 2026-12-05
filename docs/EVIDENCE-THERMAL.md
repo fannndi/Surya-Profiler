@@ -1100,3 +1100,29 @@ Total resource path unik: 166. Overlap persis dengan katalog: 22.
 - `/sys/module/msm_performance/parameters/cpu_max_freq`
 - `/sys/module/msm_performance/parameters/cpu_min_freq`
 - `/sys/module/process_reclaim/parameters/enable_process_reclaim`
+
+---
+
+## 2026-12-05 — 0.14.0 profile floor / governor matrix
+
+The profile tables above are the historical R&D drafts. The 0.14.0 shipped
+pack uses the device-proven lowest **used** floors, `576000/652800`, in all
+four profiles (the advertised 300000 OPP is never selected on this build).
+
+| Profile | Governor | Floor | Caps | Intent |
+|---|---|---|---|---|
+| Power Save | `powersave` | 576/652 | 1612800/1843200 | pin at the floor, cap at the MIUI screen-on floor |
+| Balance | `schedutil` | 576/652 | 1708800/1939200 | EAS daily; coloc floor 740000 |
+| Game | `performance` | 576/652 | 1804800/2304000 | pin at the full caps; Game thermal config (`sconfig=61`) still caps the policy |
+| Sleep | `powersave` | 576/652 | 1017600/1324800 | pin at the floor while the panel is off |
+
+- A floor below the live `msm_performance` QoS is staged once underneath it
+  and exposed when the QoS releases; the daemon does not fight an active
+  MIUI boost.
+- A `scaling_max_freq` clamped **up** to the live floor is restored to the
+  profile cap; a cap below the engine's last verified write is thermal/QoS
+  and still wins.
+- The sleep thermal config's SS steps can cap the policy at
+  `1017600/806400` on a warm device; the `powersave` floor follows the
+  thermal cap, which is expected.
+- 0.14.0 device evidence is in `docs/HISTORY.md` (2026-12-05).

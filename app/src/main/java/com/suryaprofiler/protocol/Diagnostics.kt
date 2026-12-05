@@ -134,6 +134,15 @@ data class DiagInfo(
     val scenario: String? = null,
     /** Floor regime at the last observation (pin/boost/floorless). */
     val floorRegime: String? = null,
+    /** Active profile's requested per-policy CPU floor (MHz). */
+    val profileFloorLittleMhz: Int? = null,
+    val profileFloorBigMhz: Int? = null,
+    /** MIUI `msm_performance.cpu_min_freq` floor (MHz). */
+    val msmFloorLittleMhz: Int? = null,
+    val msmFloorBigMhz: Int? = null,
+    /** Lowest OPP advertised by the kernel (MHz). */
+    val lowestOppLittleMhz: Int? = null,
+    val lowestOppBigMhz: Int? = null,
     /** Newest daemon log lines (ring buffer, oldest first). */
     val recentLogs: List<String> = emptyList(),
     /** UFS health raw hex (read-only; `0x06` life, `0x01` EOL). */
@@ -247,6 +256,12 @@ object DiagnosticsParse {
             miuiSpGame = d.boolOrNull("miui_sp_game"),
             scenario = d.strOrNull("scenario"),
             floorRegime = d.strOrNull("floor_regime"),
+            profileFloorLittleMhz = d.intOrNull("profile_floor_little_mhz"),
+            profileFloorBigMhz = d.intOrNull("profile_floor_big_mhz"),
+            msmFloorLittleMhz = d.intOrNull("msm_floor_little_mhz"),
+            msmFloorBigMhz = d.intOrNull("msm_floor_big_mhz"),
+            lowestOppLittleMhz = d.intOrNull("lowest_opp_little_mhz"),
+            lowestOppBigMhz = d.intOrNull("lowest_opp_big_mhz"),
             recentLogs = d.optJSONArray("recent_logs")?.let { arr ->
                 (0 until arr.length()).map { i -> arr.optString(i) }
             } ?: emptyList(),

@@ -19,7 +19,38 @@ fn embedded_profiles_parse_and_validate_shape() {
                 prof.id
             );
         }
+        // Every shipped profile owns both per-policy floors. A cap without
+        // its floor would leave the previous profile's floor behind.
+        for scope in ["policy0", "policy6"] {
+            assert!(
+                prof.params
+                    .contains_key(&format!("{scope}.scaling_min_freq")),
+                "{}: missing {scope}.scaling_min_freq",
+                prof.id
+            );
+        }
     }
+}
+
+#[test]
+fn cap_without_its_policy_floor_is_rejected() {
+    let json = r#"{"schema":1,"profiles":[
+        {"id":"x","label":"X","params":{"policy0.scaling_max_freq":"1804800"}}
+    ]}"#;
+    let err = parse_profiles(json).expect_err("cap without floor must fail");
+    assert!(err.contains("policy0.scaling_min_freq"), "{err}");
+}
+
+#[test]
+fn cap_with_its_policy_floor_is_accepted() {
+    let json = r#"{"schema":1,"profiles":[
+        {"id":"x","label":"X","params":{
+            "policy0.scaling_max_freq":"1804800",
+            "policy0.scaling_min_freq":"576000"
+        }}
+    ]}"#;
+    let file = parse_profiles(json).expect("matching pair must parse");
+    assert_eq!(file.profiles[0].id, "x");
 }
 
 #[test]

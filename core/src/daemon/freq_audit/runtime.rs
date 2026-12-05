@@ -1,12 +1,15 @@
 //! Runtime glue for the freq floor audit (impl [`Runtime`](super::Runtime)).
 //!
 //! Called from `supervise` every 3 s tick; the audit itself rate-limits to
-//! its sampling interval. Screen-on drift is logged once per episode and
-//! never fought (MIUI's overlay releases on its own); screen-off drift is
-//! enforced through `evaluate("freq_audit")` after the grace.
+//! its sampling interval. A screen-on floor held by MIUI is logged once per
+//! episode and never fought (the overlay releases on its own); once MIUI
+//! releases it (msm_performance floor == 0), a stale higher `scaling_min`
+//! is repaired through `evaluate("freq_audit")` after the grace. Screen-off
+//! drift is always enforced.
 
 use super::super::Runtime;
 use super::{desired_floors, live_floors, FloorAction, Observe};
+use crate::daemon::observer;
 use std::time::Instant;
 
 impl Runtime {
@@ -39,25 +42,47 @@ impl Runtime {
         let high = live.little_khz > desired.little_khz || live.big_khz > desired.big_khz;
 
         // Screen-on: MIUI's floor is a bounded overlay (wake ~10 s, launch
-        // ~40 s, then it releases). Log once per episode, never fight.
+        // ~40 s, then it releases). While `msm_performance` still holds a
+        // floor, log once per episode and never fight. After the release
+        // (floorless), a live min above the profile floor is a stale value
+        // left behind by the boost; repair it through the normal grace.
         if self.screen_on {
-            if high {
-                if self.floor_audit.note_holder() {
-                    self.log(&format!(
-                        "floor audit: MIUI holds the screen-on CPU floor {}/{} kHz (profile {active}, fg {:?}) — release expected; not fighting it",
-                        live.little_khz, live.big_khz, self.last_fg,
-                    ));
+            let external = observer::read_floors();
+            let held = external.is_some_and(|f| f.little_khz > 0 || f.big_khz > 0);
+            if held || external.is_none() {
+                if high {
+                    if self.floor_audit.note_holder() {
+                        self.log(&format!(
+                            "floor audit: MIUI holds the screen-on CPU floor {}/{} kHz (profile {active}, fg {:?}) — release expected; not fighting it",
+                            live.little_khz, live.big_khz, self.last_fg,
+                        ));
+                    }
+                } else if self.floor_audit.holder_noted() {
+                    self.log("floor audit: screen-on floor released back to the profile value");
+                    self.floor_audit.reset();
                 }
-            } else if self.floor_audit.holder_noted() {
-                self.log("floor audit: screen-on floor released back to the profile value");
-                self.floor_audit.reset();
+                return;
             }
-            return;
+            if high {
+                if self.floor_audit.holder_noted() {
+                    self.log(&format!(
+                        "floor audit: screen-on floor released; live {}/{} kHz > profile {}/{} kHz (profile {active}) — reasserting",
+                        live.little_khz, live.big_khz, desired.little_khz, desired.big_khz,
+                    ));
+                    self.floor_audit.reset();
+                }
+            } else {
+                if self.floor_audit.holder_noted() {
+                    self.log("floor audit: screen-on floor released back to the profile value");
+                    self.floor_audit.reset();
+                }
+                return;
+            }
         }
 
         // Screen-off: no interaction is possible, so a high floor here is
         // genuinely wrong (stuck hint / foreign tuner). Enforce ours.
-        if high {
+        if high && !self.screen_on {
             self.log(&format!(
                 "floor audit: live floor {}/{} kHz > profile floor {}/{} kHz (profile {active}, sconfig {:?})",
                 live.little_khz, live.big_khz, desired.little_khz, desired.big_khz,

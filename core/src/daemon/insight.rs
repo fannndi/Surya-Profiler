@@ -7,8 +7,8 @@
 
 use crate::engine::env::default_root;
 use crate::engine::insight::{
-    battery, batterystats, cpunow, BatteryHealthSnapshot, CpuNowSnapshot, TopDrainSnapshot,
-    WakeupSnapshot,
+    battery, batterystats, cpufreq, cpunow, BatteryHealthSnapshot, CpuNowSnapshot, CpufreqSnapshot,
+    TopDrainSnapshot, WakeupSnapshot,
 };
 use crate::platform;
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,7 @@ pub enum InsightPayload {
     Wakeups(WakeupSnapshot),
     TopDrain(TopDrainSnapshot),
     CpuNow(CpuNowSnapshot),
+    Cpufreq(CpufreqSnapshot),
     Battery(BatteryHealthSnapshot),
     Error { kind: String, message: String },
 }
@@ -44,6 +45,7 @@ pub fn cli(kind: &str, mark: bool, state_dir: &Path) -> serde_json::Value {
         InsightPayload::Wakeups(v) => serde_json::to_value(v),
         InsightPayload::TopDrain(v) => serde_json::to_value(v),
         InsightPayload::CpuNow(v) => serde_json::to_value(v),
+        InsightPayload::Cpufreq(v) => serde_json::to_value(v),
         InsightPayload::Battery(v) => serde_json::to_value(v),
         InsightPayload::Error { kind, message } => Ok(serde_json::json!({
             "error": message,
@@ -85,6 +87,7 @@ fn run(kind: &str, mark: bool, state_dir: &Path) -> InsightPayload {
         "wakeups" => InsightPayload::Wakeups(wakeups(mark, state_dir)),
         "topdrain" => InsightPayload::TopDrain(top_drain()),
         "cpunow" => InsightPayload::CpuNow(cpu_now()),
+        "cpufreq" => InsightPayload::Cpufreq(cpufreq::read(&default_root())),
         "battery" => match dumpsys(&["battery"]) {
             Some(text) => InsightPayload::Battery(battery::parse(&text)),
             None => InsightPayload::Error {

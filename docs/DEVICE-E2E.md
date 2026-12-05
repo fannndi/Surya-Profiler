@@ -160,6 +160,26 @@ Prerequisite: the pinned build (`V14.0.2.0.SJGIDXM`) and stock hashes in
 - [ ] `surya-prof privacy status|install|remove|apply|unapply` JSON is valid;
       no command writes `/system`.
 
+## CPU floor (0.14.0)
+
+- [x] `doctor` reports `env_freq`; `diag` shows profile floor, live floor,
+      MIUI `msm_performance` floor and the lowest advertised OPP.
+- [x] Apply Balance while MIUI holds `1612800/1843200`: the daemon stages
+      `scaling_min_freq=576000/652800` (live still shows the QoS), and
+      `state.written` records the staged value.
+- [x] Screen off: after the grace, Sleep is active with `powersave`,
+      floors/caps `576000/1017600` and `652800/1324800`, `sconfig=63`,
+      `msm_performance` all zero.
+- [x] Wake while locked: Balance (`schedutil`, caps `1708800/1939200`) is
+      applied immediately; no 12 s supervisor wait.
+- [x] Power Save → Balance raises the caps from `1612800/1843200` to
+      `1708800/1939200`; Game writes `performance` and `1804800/2304000`.
+- [x] `insight cpufreq` returns both policies, `at_floor_pct`, and the state
+      list; the 300000 state is shown but has 0% (never selected).
+- [x] Service OFF restores 18/18, `sconfig=0`, `active=null`, stock caps
+      `1804800/2304000`, all holds OK.
+- [ ] Re-check on a stock 4.14.190 kernel (the audit device is 4.14.206).
+
 ## Reboot (optional)
 
 - [ ] Service ON survives reboot; boot receiver starts the daemon.

@@ -223,6 +223,41 @@ fn cpunow_samples_fake_proc() {
 }
 
 #[test]
+fn cpufreq_residency_reads_both_policies_and_the_floor_share() {
+    let root = temp_dir("cpufreq");
+    let base = root.join("sys/devices/system/cpu/cpufreq");
+    for (policy, min, rows) in [
+        ("policy0", "576000", "300000 0\n576000 900\n1017600 100\n"),
+        ("policy6", "652800", "300000 1\n652800 800\n1843200 199\n"),
+    ] {
+        let dir = base.join(policy);
+        fs::create_dir_all(dir.join("stats")).unwrap();
+        fs::write(dir.join("stats/time_in_state"), rows).unwrap();
+        fs::write(dir.join("scaling_min_freq"), format!("{min}\n")).unwrap();
+        fs::write(dir.join("cpuinfo_min_freq"), "300000\n").unwrap();
+        fs::write(dir.join("scaling_cur_freq"), format!("{min}\n")).unwrap();
+    }
+    let snap = super::cpufreq::read(&root);
+    assert_eq!(snap.little.total_ticks, 1000);
+    assert_eq!(snap.little.live_min_khz, Some(576000));
+    assert_eq!(snap.little.lowest_khz, Some(300000));
+    assert_eq!(snap.little.at_floor_pct, 90.0);
+    assert_eq!(snap.big.at_floor_pct, 80.0);
+    assert_eq!(snap.big.states.last().unwrap().khz, 1843200);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn cpufreq_residency_missing_nodes_degrade_to_empty() {
+    let root = temp_dir("cpufreq-empty");
+    let snap = super::cpufreq::read(&root);
+    assert_eq!(snap.little.total_ticks, 0);
+    assert!(snap.little.states.is_empty());
+    assert_eq!(snap.little.at_floor_pct, 0.0);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
 fn battery_health_parse() {
     let text = r#"
 Current Battery Service state:
