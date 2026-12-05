@@ -75,4 +75,40 @@ class ConfigCodecTest {
         assertTrue(json.getBoolean("freq_floor_audit"))
         assertFalse(json.getBoolean("thread_affinity"))
     }
+
+    @Test fun batteryCareRoundTrips() {
+        val cfg = AppConfig(
+            tempWarn = true,
+            tempWarnC = 42f,
+            drainAlert = true,
+            drainAlertRate = 2f,
+            animationScale = "75",
+            hibernateApps = true,
+            hibernateMin = 10,
+            hibernateMode = "stop",
+            hibernatePkgs = setOf("com.a", "com.b"),
+            protectedApps = setOf("com.keep"),
+            wifiKeep = true,
+        )
+        val out = ConfigCodec.decode(ConfigCodec.encode(cfg))
+        assertEquals(true, out.tempWarn)
+        assertEquals(42f, out.tempWarnC)
+        assertEquals(true, out.drainAlert)
+        assertEquals(2f, out.drainAlertRate)
+        assertEquals("75", out.animationScale)
+        assertEquals(true, out.hibernateApps)
+        assertEquals(10, out.hibernateMin)
+        assertEquals("stop", out.hibernateMode)
+        assertEquals(setOf("com.a", "com.b"), out.hibernatePkgs)
+        assertEquals(setOf("com.keep"), out.protectedApps)
+        assertEquals(true, out.wifiKeep)
+    }
+
+    @Test fun hibernateModeAndMinutesAreCanonical() {
+        val cfg = ConfigCodec.decode(
+            JSONObject("""{"hibernate_mode":"nonsense","hibernate_min":99}"""),
+        )
+        assertEquals("kill", cfg.hibernateMode)
+        assertEquals(60, cfg.hibernateMin)
+    }
 }

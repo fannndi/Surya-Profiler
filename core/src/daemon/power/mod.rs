@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use history::PowerHistory;
 pub use model::{
@@ -71,7 +71,10 @@ pub fn spawn(tx: Sender<super::Msg>, screen: Arc<AtomicBool>) -> PowerSampler {
     let thread = std::thread::Builder::new()
         .name("power".into())
         .spawn(move || {
-            let mut last_capture: Option<Instant> = None;
+            // Wall-clock capture time: a monotonic `Instant` stops during
+            // suspend, which made an 8 h gap look like a few seconds and
+            // bypassed the "gap > 2 buckets contributes no duration" rule.
+            let mut last_capture_ms: Option<u64> = None;
             let mut last_generation = 0;
             loop {
                 let (lock, cv) = &*worker_state;
@@ -88,20 +91,20 @@ pub fn spawn(tx: Sender<super::Msg>, screen: Arc<AtomicBool>) -> PowerSampler {
                     sample_off_ms()
                 };
                 let reading = probe.read();
-                let captured = Instant::now();
+                let captured_at_ms = now_ms();
                 let tick = PowerTick {
                     reading,
                     interval_ms: interval,
-                    captured_at_ms: now_ms(),
-                    elapsed_ms: if last_capture.is_none() || generation != last_generation {
+                    captured_at_ms,
+                    elapsed_ms: if last_capture_ms.is_none() || generation != last_generation {
                         0
                     } else {
-                        last_capture
-                            .map(|last| captured.duration_since(last).as_millis() as u64)
+                        last_capture_ms
+                            .map(|last| captured_at_ms.saturating_sub(last))
                             .unwrap_or(0)
                     },
                 };
-                last_capture = Some(captured);
+                last_capture_ms = Some(captured_at_ms);
                 last_generation = generation;
                 if tx.send(super::Msg::Power(tick)).is_err() {
                     break;

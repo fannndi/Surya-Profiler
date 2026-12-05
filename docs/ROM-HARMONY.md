@@ -89,6 +89,15 @@ the observed floor decay times in `docs/EVIDENCE-DEVICE.md`:
 | `0x1086/1088/1089/1090` | — | ≤1500 ms | unlock/recovery/ux variants |
 | `0x1040/0x1041` | — | 0 | master enable/disable of the QTI boost stack |
 
+## Battery-care surfaces (0.13 candidate)
+
+| Surface | Owner | Our rule |
+|---|---|---|
+| `Settings.Global window/transition/animator_duration_scale` | framework/user | opt-in captured hold; exact restore on Off/Service OFF/exit (`animation.json`) |
+| selected app processes | app/ActivityManager | opt-in `am kill`/`force-stop`; skip foreground (`oom_score_adj <= 100`), protected, charging; no restore ledger |
+| `Settings.Global wifi_on` | Wi-Fi framework/user | opt-in keeper; only re-enable a Wi-Fi that was on at screen-off; never turn it off; airplane mode respected |
+| wakeup counters, `dumpsys batterystats`, `dumpsys battery`, `/proc` | kernel/framework | read-only; never sampled on a timer |
+
 ## MIUI thermal ownership (summary)
 
 - `mi_thermald` uses `/data/vendor/thermal/config/` **first**; map IDs must

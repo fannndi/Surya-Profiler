@@ -20,6 +20,7 @@ pub mod apply;
 pub mod catalog;
 pub mod crypt;
 pub mod env;
+pub mod insight;
 pub mod plan;
 pub mod probe;
 pub mod profile;

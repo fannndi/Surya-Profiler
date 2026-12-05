@@ -12,7 +12,7 @@ use surya_profiler_core::daemon;
 use surya_profiler_core::diagnose;
 use surya_profiler_core::engine::apply::{self, Store};
 use surya_profiler_core::engine::catalog;
-use surya_profiler_core::engine::plan::build_plan;
+use surya_profiler_core::engine::plan::build_plan_with_written;
 use surya_profiler_core::engine::probe;
 
 struct Args {
@@ -24,6 +24,8 @@ struct Args {
     config: Option<PathBuf>,
     /// `doctor` only: remove foreign thermal ships after the scan.
     fix_thermal: bool,
+    /// `insight wakeups` only: save the mark baseline.
+    mark: bool,
     /// `log` only: print the last N lines (default all).
     last: Option<usize>,
     /// `log` only: keep tailing the file.
@@ -39,6 +41,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
     let mut profiles: Option<PathBuf> = None;
     let mut config: Option<PathBuf> = None;
     let mut fix_thermal = false;
+    let mut mark = false;
     let mut last: Option<usize> = None;
     let mut follow = false;
     let mut level: Option<String> = None;
@@ -63,6 +66,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
                 config = Some(PathBuf::from(v));
             }
             "--fix-thermal" => fix_thermal = true,
+            "--mark" => mark = true,
             "--last" => {
                 i += 1;
                 let v = argv.get(i).ok_or("--last needs a value")?;
@@ -97,6 +101,7 @@ fn parse_args(argv: &[String]) -> Result<Args, String> {
         profiles,
         config,
         fix_thermal,
+        mark,
         last,
         follow,
         level,
@@ -114,14 +119,17 @@ commands:
   clean                 release saver/input-suspend/thermal holds (root)
   verify <id>           check live values vs profile, detect drift
   status                active profile, snapshot, framework evidence
+  insight <wakeups|topdrain|cpunow|battery> [--mark]
+                        read-only battery/heat snapshot (--mark = baseline)
   debug env             read-only live freq/thermal report (floor drift)
-  log [--last N] [--follow] [--level debug]
-                        daemon log file (read-only)
+  log [--last N] [--follow] [--level LEVEL]  daemon log file (read-only)
   serve                 stdio daemon (JSON-lines on stdin/stdout)
   doctor [--fix-thermal]
                         environment self-check; --fix-thermal also removes
                         foreign thermal ships (root, daemon must be stopped)
   thermal-clean         remove an orphaned Surya thermal takeover (root)
+  privacy <status|install|remove|apply|unapply>
+                        bind-mount patched jars from /data; never /system
   catalog               dump the full parameter catalog as JSON
   apply runs one automatic re-plan pass when a governor switch reveals
                       previously hidden governor-specific nodes";
@@ -153,6 +161,8 @@ fn require_root() -> Result<(), String> {
 }
 
 mod commands;
+mod io;
+use io::{err, out};
 
 /// `surya-prof log [--last N] [--follow] [--level debug]` — print the
 /// daemon's log file (read-only; the newest rotation `.log.1` first).
@@ -183,7 +193,7 @@ fn run_log(args: &Args) -> ExitCode {
         let kept: Vec<&String> = lines.iter().filter(|l| keep(l)).collect();
         let skip = kept.len().saturating_sub(args.last.unwrap_or(usize::MAX));
         for l in &kept[skip..] {
-            println!("{l}");
+            out(l);
         }
         kept.len() - skip
     };
@@ -192,22 +202,19 @@ fn run_log(args: &Args) -> ExitCode {
         surya_profiler_core::logging::log_path(&args.state_dir).with_extension("log.1"),
     ];
     files.reverse(); // oldest generation first
-    let mut shown = 0usize;
+    let mut all = Vec::new();
     for f in &files {
         if let Ok(fh) = std::fs::File::open(f) {
-            shown = print_all(
-                std::io::BufReader::new(fh)
-                    .lines()
-                    .map_while(Result::ok)
-                    .collect(),
-            );
+            all.extend(std::io::BufReader::new(fh).lines().map_while(Result::ok));
         }
     }
+    // Apply --last once over the merged generations, not per file.
+    let shown = print_all(all);
     if shown == 0 {
-        eprintln!(
+        err(format!(
             "no log yet at {} (the daemon writes it while the service runs)",
             surya_profiler_core::logging::log_path(&args.state_dir).display()
-        );
+        ));
         return ExitCode::from(1);
     }
     if args.follow {
@@ -231,7 +238,7 @@ fn run_log(args: &Args) -> ExitCode {
             let read = std::io::Read::read_to_string(&mut fh, &mut delta).unwrap_or(0);
             pos += read as u64;
             for l in delta.lines().filter(|l| keep(l)) {
-                println!("{l}");
+                out(l);
             }
         }
     }
@@ -241,17 +248,17 @@ fn run_log(args: &Args) -> ExitCode {
 pub fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     if argv.iter().any(|a| a == "--version" || a == "-V") {
-        println!("surya-prof {}", env!("CARGO_PKG_VERSION"));
+        out(format!("surya-prof {}", env!("CARGO_PKG_VERSION")));
         return ExitCode::SUCCESS;
     }
     let args = match parse_args(&argv) {
         Ok(a) => a,
         Err(e) => {
             if e.is_empty() || e == USAGE {
-                println!("{USAGE}");
+                out(USAGE);
                 return ExitCode::SUCCESS;
             }
-            eprintln!("{e}");
+            err(&e);
             return ExitCode::from(1);
         }
     };
@@ -267,7 +274,7 @@ pub fn main() -> ExitCode {
             match surya_profiler_core::daemon::run(&args.state_dir, &config) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    err(format!("error: {e}"));
                     ExitCode::from(1)
                 }
             }
@@ -280,11 +287,11 @@ pub fn main() -> ExitCode {
             Ok((code, payload)) => {
                 // JSON is the canonical format for every command (the app parses
                 // it; humans get the same pretty-printed payload).
-                println!("{payload}");
+                out(&payload);
                 ExitCode::from(code.clamp(0, 255) as u8)
             }
             Err(e) => {
-                eprintln!("error: {e}");
+                err(format!("error: {e}"));
                 ExitCode::from(1)
             }
         },

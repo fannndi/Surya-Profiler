@@ -128,6 +128,13 @@ pub fn run_with_shutdown(
                 } else {
                     t0.elapsed().as_millis() as u64
                 };
+                if let Some(e) = &out.error {
+                    crate::logging::write(
+                        crate::logging::Level::Warn,
+                        "apply",
+                        &format!("{}: {}", job.profile, e),
+                    );
+                }
                 on_applied(AppliedEvent {
                     profile: job.profile.clone(),
                     reason: reason_text(job.used_saver, &job.reason),
@@ -137,6 +144,7 @@ pub fn run_with_shutdown(
                     wrote: out.wrote,
                     verified: out.verified,
                     failed: out.failed,
+                    error: out.error,
                     ms,
                     settle_ms,
                     watchdog: job.watchdog,

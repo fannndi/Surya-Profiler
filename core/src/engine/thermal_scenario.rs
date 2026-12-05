@@ -111,7 +111,9 @@ pub fn decode(raw: i32) -> MiuiScenario {
         if mask & 8 != 0 {
             sum += OFF_IEC_MONITOR;
         }
-        let base = raw - sum;
+        let Some(base) = raw.checked_sub(sum) else {
+            continue;
+        };
         if (0..=24).contains(&base) {
             return MiuiScenario {
                 raw,

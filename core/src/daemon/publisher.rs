@@ -52,9 +52,10 @@ impl Publisher {
     }
 
     /// Command replies / restore results must not be silently dropped by the
-    /// bounded queue. Wait briefly, then give up (never block forever).
+    /// bounded queue. Wait briefly, then give up: this runs on the decision
+    /// loop, so a frozen app reader must never stall the daemon for seconds.
     pub fn emit_reliable(&self, ev: &Event) {
-        self.emit_with_wait(ev, 2_000);
+        self.emit_with_wait(ev, 500);
     }
 
     fn emit_with_wait(&self, ev: &Event, wait_ms: u64) {

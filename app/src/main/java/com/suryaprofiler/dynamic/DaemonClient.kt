@@ -33,7 +33,7 @@ class DaemonClient(
         /// Let a daemon that is finishing an exit restore complete before
         /// killing it. The Rust exit path can take a few seconds on a busy
         /// device; a 2 s kill could leave a half-restored device.
-        private const val EXIT_GRACE_MS = 15_000L
+        private const val EXIT_GRACE_MS = 30_000L
     }
 
     @Volatile
@@ -77,7 +77,11 @@ class DaemonClient(
                         Log.w(TAG, "daemon: bad json line: ${trimmed.take(200)}")
                     } else {
                         if (json.optString("event") == "hello") helloLatch.countDown()
-                        onEvent(json)
+                        // One malformed/unexpected event must not tear down
+                        // the daemon pipe and trigger an exit restore.
+                        runCatching { onEvent(json) }.onFailure {
+                            Log.w(TAG, "daemon event handler failed: $it")
+                        }
                     }
                 }
             }

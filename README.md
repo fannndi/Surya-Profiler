@@ -13,8 +13,16 @@ assumption re-audited on:
 
 ## Status
 
-- Rust engine + daemon: **264 unit tests + 21 daemon E2E pass**, clippy/fmt clean.
-- Android app: **54 JVM tests**, builds (`app-debug.apk`) and is device-tested.
+- Rust engine + daemon: **329 unit tests + 26 daemon E2E pass**, clippy/fmt clean.
+- Android app: **64 JVM tests**, builds (`app-debug.apk`) and is device-tested.
+- 2026-12-05 audit hardening: **device-verified** frequency-cap raise
+  (Power Save → Game writes 1804800/2304000), Service OFF stock restore,
+  `apply`/`restore` on the 0.13.0 binary, and a `serve` hello/ping/diag
+  smoke (protocol 4). The full 0.13.0 device checklist is still pending;
+  the audit device also ran a custom 4.14.206 kernel, so re-verify the
+  4.14.190 evidence on stock.
+- Battery insight + battery care: **host-only** (device E2E pending; checklist
+  in `docs/DEVICE-E2E.md`, matrix in `docs/BATTERY-INSIGHT.md`).
 - Device E2E: **passed 2026-11-26** for v0.11.0 (Power usage: live
   797 mA/3.51 W at 85% vs kernel `-798645 µA`/`4403272 µV`, USB_CDP input
   via uevent, bypass warning, screen-off Sleep bucket, per-app/profile rows,
@@ -47,6 +55,9 @@ assumption re-audited on:
 | MIUI thermal awareness | Decodes PowerKeeper scenario IDs/offsets, shows MIUI performance mode, and yields to camera/phone/ARVR/performance while keeping custom thermal for video/game/benchmark. |
 | Diagnostics | Read-only daemon/env/thermal/history/log, MIUI `sconfig`, scenario, caps, cooling states, takeover state and the newest `mi_thermald` throttle events. |
 | Power usage | Read-only live charging/usage (mA, battery-side W, voltage, temperature, charger input when exposed), 3 s/30 s sampling, 1-minute history chart (1h/6h/24h), charge sessions, all-time peaks, per-profile and per-app averages. Daemon-owned JSONL history; no charge control. |
+| Battery insight | On-demand read-only wake sources (kernel counters + mark baseline), top battery use (`dumpsys batterystats`, wake-lock fallback), CPU use now (2 s `/proc` sample), battery health (`dumpsys battery`) and temperature/screen-off drain alerts. Nothing is written. |
+| Battery care | Opt-in temperature warning and drain alert, captured animation-scale hold, selected-app hibernation after screen-off (`am kill`/`force-stop`, protected/foreground/charging skipped) and a screen-off Wi-Fi keeper that only restores a Wi-Fi the user had on. |
+| Privacy system mod | Window-level `FLAG_SECURE` removal (screenshots/recording) and a per-app Developer options/USB-debugging spoof. On-device DEX patch into `/data`, hash-gated to the pinned MIUI build, applied by a bind-mount boot script; no module, no `/system` write. Soft apply/unapply via a zygote restart. See [docs/PRIVACY.md](docs/PRIVACY.md). |
 | Background | Settings shows a live battery-optimization exemption check; `doctor` adds MIUI whitelist/appops/millet checks. |
 
 Removed on purpose: per-app DND, refresh-rate follow, charge limit,
@@ -101,9 +112,13 @@ Compose UI ──► HomeViewModel ───────────────
 }
 ```
 
-`custom_thermal` defaults to `true` (automatic per Device Profile). Schema 1
-files are normalized on first app load: `app_profiles[*].profile` is folded
-into `app_map`, and every removed key is dropped.
+`custom_thermal` defaults to `true` (automatic per Device Profile). Schema 3
+adds opt-in battery care: `temp_warn`/`temp_warn_c`,
+`drain_alert`/`drain_alert_rate`, `animation_scale`,
+`hibernate_apps`/`hibernate_min`/`hibernate_mode`/`hibernate_pkgs`/
+`protected_apps`, and `wifi_keep`. Schema 1 files are normalized on first app
+load: `app_profiles[*].profile` is folded into `app_map`, and every removed
+key is dropped.
 
 ## MIUI 14 constraints that shaped the design
 
@@ -143,6 +158,8 @@ Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), protocol: [docs/PROT
 Full evidence: [docs/EVIDENCE-DEVICE.md](docs/EVIDENCE-DEVICE.md),
 [docs/EVIDENCE-THERMAL.md](docs/EVIDENCE-THERMAL.md),
 [docs/ROM-HARMONY.md](docs/ROM-HARMONY.md), [docs/HISTORY.md](docs/HISTORY.md).
+Battery insight/care reference matrix:
+[docs/BATTERY-INSIGHT.md](docs/BATTERY-INSIGHT.md).
 
 ## Build
 
@@ -160,7 +177,8 @@ pack is stale or the versions disagree.
 
 Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · protocol:
 [docs/PROTOCOL.md](docs/PROTOCOL.md) · thermal:
-[docs/THERMAL.md](docs/THERMAL.md) · device matrix:
+[docs/THERMAL.md](docs/THERMAL.md) · privacy:
+[docs/PRIVACY.md](docs/PRIVACY.md) · device matrix:
 [docs/DEVICE-E2E.md](docs/DEVICE-E2E.md).
 
 ## CLI
@@ -174,8 +192,10 @@ Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · protocol:
 | `restore` | release holds + write the stock snapshot back (explicit repair / Service OFF) |
 | `clean` | release saver/input-suspend/thermal holds without a daemon |
 | `thermal-clean` | remove an orphaned custom thermal takeover (root) |
+| `privacy status\|install\|remove\|apply\|unapply` | FLAG_SECURE system mod (root; no `/system` write) |
 | `status` | active profile, snapshot, catalog, device info |
 | `doctor` | environment self-check (incl. BatteryService/fuel-gauge consistency) |
+| `insight <wakeups\|topdrain\|cpunow\|battery> [--mark]` | read-only battery/heat snapshot; `--mark` saves the wakeup baseline |
 | `probe` | read every catalog node (JSON) |
 | `profiles` / `catalog` | bundled profiles / full parameter catalog |
 

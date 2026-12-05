@@ -62,21 +62,17 @@ pub fn validate_value(
                     // Direction matters: a cap must not round up above the
                     // requested cap; a floor must not round down below it.
                     match e.kind {
-                        Kind::FreqMax => list
-                            .iter()
-                            .filter(|f| **f <= n)
-                            .max()
-                            .copied()
-                            .unwrap_or_else(|| *list.iter().min().unwrap()),
-                        Kind::FreqMin => list
-                            .iter()
-                            .filter(|f| **f >= n)
-                            .min()
-                            .copied()
-                            .unwrap_or_else(|| *list.iter().max().unwrap()),
+                        Kind::FreqMax => match list.iter().filter(|f| **f <= n).max() {
+                            Some(v) => *v,
+                            None => return locked("cap below the lowest OPP"),
+                        },
+                        Kind::FreqMin => match list.iter().filter(|f| **f >= n).min() {
+                            Some(v) => *v,
+                            None => return locked("floor above the highest OPP"),
+                        },
                         _ => *list
                             .iter()
-                            .min_by_key(|f| (**f as i64 - n as i64).unsigned_abs())
+                            .min_by_key(|f| (**f as i128 - n as i128).unsigned_abs())
                             .unwrap(),
                     }
                 }

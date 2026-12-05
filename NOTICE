@@ -14,3 +14,10 @@ see `research/`.
 
 The full Apache License 2.0 text is in `LICENSE`; the Rust crate declares the
 same license in `core/Cargo.toml`.
+
+Battery insight / battery care (2026-11-28) adapts ideas and UX patterns from
+HyperCool (https://github.com/yudharn/HyperCool), Copyright (C) 2026 Yudharn,
+licensed GPL-3.0-or-later. No HyperCool source code, scripts or strings are
+copied into this repository; the implementation is a clean-room Rust/Kotlin
+rewrite. The reference was used for behavior, feature inventory and safety
+lessons only. See `docs/BATTERY-INSIGHT.md`.

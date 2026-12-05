@@ -4,7 +4,99 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
-## Unreleased — 0.12.0 candidate (scenario observer, read-only)
+## 0.13.0 — 2026-12-05 (battery insight + care + audit hardening)
+
+### Audit hardening (2026-12-05)
+
+- **Engine frequency caps.** `State.written` now records every verified
+  engine write. A cap/floor the engine itself set can be raised/lowered by a
+  profile switch; a stricter live cap from thermal/perf-HAL is still
+  respected. Device-verified: Power Save → Game now writes
+  1804800/2304000, sleep → balance raises the caps again.
+- **Stale stock keys** are filtered from the reconcile profile (catalog +
+  guard) instead of voiding every plan; a corrupt legacy `snapshot.json` no
+  longer blocks a valid `stock.json`. The first stock capture waits (bounded)
+  for MIUI's interaction-scoped wake/launch floor to decay, so a boosted
+  `scaling_min_freq` is not stored as “stock”.
+- **Render scale** now checks `/data/system/packages.list` and refuses a
+  package whose uid is not a user app (the name-only denylist is still a
+  second guard); an unreadable list keeps the old behaviour on host/sim.
+- **Apply failures** carry an optional `error` line (first plan error,
+  rejected key or lock reason) in the `applied` event; the app shows it in
+  the apply report and the failure notification instead of only a count. A
+  persistent apply failure now backs off (15 s → 5 min) and a failed sleep
+  apply retries on the supervisor tick instead of waiting 30 min.
+- **Plan safety:** `min ≤ max` after OPP rounding, a floor that appears after
+  planning gets the 3.5 s retry, an all-locked real-device plan is not marked
+  active, and `--profiles FILE` now feeds the stock union.
+- **Privacy manual apply** re-checks the pinned build, live stock hash,
+  patched hash and SELinux label before mounting; partial mounts roll back,
+  the UI refuses Apply/Reboot on an unsupported build, and `status` verifies
+  the patched copy.
+- **Bridge write-ahead:** display/downscale/animation/affinity captures are
+  persisted before their first device write; downscale keeps the prior on a
+  read-back failure; release refuses to overwrite a newer user/MIUI value.
+- **Service OFF recovery:** a successful restore can be re-enabled
+  (`restored_complete`), the notification/tile STOP honours a fresh START,
+  and the daemon decodes a corrupt `state.json` as “restore needed”.
+- **Screen/lock:** `user_present` forces screen-on (a missed
+  `ACTION_SCREEN_ON` can no longer pin sleep), split probes clear a stale
+  multi-window after 3 failures, and `set_base` is deferred while the panel
+  is off or split.
+- **Time:** drain alerts, sleep grace, hibernation and power elapsed time use
+  wall/boot time; a suspend gap no longer looks like a few awake seconds.
+- **Saver/dev-options:** verified saver restore, strict `settings get`
+  captures (a read failure cannot become a fabricated 0), and an orphan
+  input-suspend release on the CLI `clean` path.
+- **Thermal:** a canonical foreign `thermal-map.conf` is detected by content,
+  not filename; release can remove it with our marker; select/reinstall
+  failures retry with backoff; an unreadable `sconfig` fails closed.
+- **Stability:** single-writer CLI guard held for the operation, bounded
+  stderr writer, non-blocking `diag` holds cache, hibernation cancellation and
+  foreground check, apply backoff, startup stock restore when disabled, and
+  a bounded `surya-prof log`/CLI writer that survives EPIPE.
+- **App:** deploy retry on resume, in-flight daemon/client cancellation,
+  MY_PACKAGE_REPLACED boot path, `daemonConnected` in the service row,
+  app-list reload, config corruption quarantine, clear-log persistence and
+  the locked-apply report no longer says “everything in sync”.
+- **Verification:** 329 Rust unit tests, 26 daemon E2E, 64 Kotlin JVM tests;
+  fmt/clippy/architecture/asset lockstep clean. Device: frequency-cap raise
+  and Service OFF restore verified on 2026-12-05 (no reboot).
+
+- **Read-only battery/heat insight (`engine/insight/` + `daemon/insight.rs`).**
+  On-demand `insight` command with four kinds: kernel wake sources
+  (`/sys/class/wakeup`, `mark` baseline, boot-id gated), top battery use
+  (`dumpsys batterystats --charged`, `Estimated power use` + partial wake-lock
+  fallback), CPU use now (2 s `/proc/<pid>/{stat,status}` sample, uid→package
+  map) and battery health (`dumpsys battery`). Jobs run on short-lived threads
+  and never block the 3 s decision loop; no node/setting is written. Also
+  exposed as `surya-prof insight <kind> [--mark]` for device R&D.
+- **Threshold alerts (`daemon/alerts.rs`).** Temperature warning (default
+  45 °C, clears 3 °C below) and screen-off drain report (30 min+, not
+  charging; notification at ≥1 h, ≥2% lost and the configured %/h). The daemon
+  emits `alert`; the app owns the notification channel.
+- **Battery care holds.** Opt-in animation-scale hold (`Settings.Global`
+  window/transition/animator, captured in `animation.json`, restored on
+  Off/Service OFF/exit), selected-app hibernation after screen-off
+  (`am kill` background-only or `am force-stop`, protected/foreground/charging
+  skipped) and a screen-off Wi-Fi keeper that only re-enables a Wi-Fi that was
+  on at screen-off; airplane mode is respected and a Wi-Fi already off at
+  screen-off stays off (a later user off is documented as indistinguishable).
+- **Protocol v4 (additive).** `insight {kind, mark?}`; events `wakeups`,
+  `top_drain`, `cpu_now`, `battery`, `alert`; `restored.animation_ok`.
+  Config schema 3 adds the battery-care keys; schema-2 files still load.
+- **UI.** Diagnostics gains wake sources / top battery use / CPU now /
+  battery health / recent alerts cards and Mark/refresh actions; Power gains
+  the battery-health card; Settings gains Battery care (warnings, animation)
+  and Hibernate/Wi-Fi-keep cards with the launchable-app picker.
+- **R&D / attribution.** Ideas adapted clean-room from HyperCool
+  (GPL-3.0-or-later, no code copied); see `docs/BATTERY-INSIGHT.md` for the
+  compatibility matrix and the deliberately rejected surfaces (charge pause,
+  heat guard, refresh rate, cpuidle/UFS, RAM/zram). Host: **329 Rust unit
+  tests**, **26 daemon E2E**, **64 Kotlin JVM tests**; fmt/clippy/
+  architecture/asset lockstep clean. Device E2E is still required.
+
+## Unreleased — 0.12.0 candidate (scenario observer + privacy system mod)
 
 - **Read-only scenario observer (`daemon/observer/`).** Labels every power
   sample and one-minute bucket with the usage scenario: sleep, lock, split,
@@ -25,9 +117,25 @@
   card; `diag` exposes the live scenario + regime; the `state` event carries
   the scenario label.
 - Ownership untouched: no new writes, no scenario taken from MIUI.
-- Host: 281 Rust unit tests, 21 daemon E2E (incl. a scenario-transition
-  E2E), Kotlin JVM tests for scenario aggregation/merge/labels + additive
-  parsing; fmt/clippy/architecture/asset lockstep clean.
+- Host: **291 Rust unit tests** (+10 privacy/dev-options), 21 daemon E2E
+  (incl. a scenario-transition E2E), Kotlin JVM tests for scenario
+  aggregation/merge/labels + additive parsing; fmt/clippy/architecture/asset
+  lockstep clean.
+- **Privacy system mod (`surya-prof privacy` + Settings card).** On-device
+  in-place DEX patcher for `WindowState.isSecureLocked()` and MIUI's
+  `WindowStateAnimatorImpl.isAllowedDisableScreenshot()`; hash-gated to
+  `V14.0.2.0.SJGIDXM`; patched copies live in `/data` and a boot script bind
+  mounts them over the stock jars (no module, no `/system` write). Soft
+  `privacy apply|unapply` uses `nsenter` + `ctl.restart zygote`; a 3-strike
+  boot counter and `disable` sentinel fail closed. Settings gains a
+  `Privacy & anti-detection` card, a multi-select app picker, and a
+  write-ahead developer-options hold (`development_settings_enabled`,
+  `adb_enabled`, `adb_wifi_enabled`, per-app, `am_proc_start` pre-arm,
+  restored on leave/lock/screen-off/Service OFF/crash). `adb` drops while a
+  selected app is in front by design. Device evidence: `docs/PRIVACY.md` and
+  `docs/HISTORY.md` → `PRIVACY-2026-11-27.md`.
+- Privacy host: DEX/jar/boot-script fixtures, real-jar opt-in test, and the
+  dev-options gate/state tests.
 - Device evidence: `docs/HISTORY.md` → `SCENARIO-OBSERVER-2026-11-26.md`.
 
 ## 0.11.0 — 2026-11-26 (Power usage + Phase 0 safety/telemetry integrity)

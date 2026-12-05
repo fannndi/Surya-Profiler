@@ -1,6 +1,53 @@
 use super::*;
 
 #[test]
+fn applied_error_is_optional_on_the_wire() {
+    let base = || Event::Applied {
+        profile: "game".into(),
+        reason: "app".into(),
+        src_pkg: None,
+        ok: true,
+        applied: true,
+        wrote: 1,
+        verified: 1,
+        failed: 0,
+        error: None,
+        ms: 1,
+        settle_ms: 400,
+    };
+    let v = serde_json::to_value(base()).unwrap();
+    assert!(v.get("error").is_none(), "{v}");
+
+    let failed = match base() {
+        Event::Applied {
+            profile,
+            reason,
+            src_pkg,
+            wrote,
+            verified,
+            ms,
+            settle_ms,
+            ..
+        } => Event::Applied {
+            profile,
+            reason,
+            src_pkg,
+            ok: false,
+            applied: false,
+            wrote,
+            verified,
+            failed: 1,
+            error: Some("policy0.scaling_max_freq: write rejected".into()),
+            ms,
+            settle_ms,
+        },
+        _ => unreachable!(),
+    };
+    let v = serde_json::to_value(&failed).unwrap();
+    assert_eq!(v["error"], "policy0.scaling_max_freq: write rejected");
+}
+
+#[test]
 fn commands_parse_from_tagged_json() {
     let c: Command = serde_json::from_str(r#"{"cmd":"screen","on":false,"locked":true}"#).unwrap();
     assert_eq!(
@@ -45,6 +92,24 @@ fn commands_parse_from_tagged_json() {
     );
     let c: Command = serde_json::from_str(r#"{"cmd":"power_clear"}"#).unwrap();
     assert_eq!(c, Command::PowerClear);
+
+    let c: Command =
+        serde_json::from_str(r#"{"cmd":"insight","kind":"wakeups","mark":true}"#).unwrap();
+    assert_eq!(
+        c,
+        Command::Insight {
+            kind: "wakeups".into(),
+            mark: true
+        }
+    );
+    let c: Command = serde_json::from_str(r#"{"cmd":"insight","kind":"cpunow"}"#).unwrap();
+    assert_eq!(
+        c,
+        Command::Insight {
+            kind: "cpunow".into(),
+            mark: false
+        }
+    );
 }
 
 #[test]
@@ -77,6 +142,19 @@ fn events_serialize_with_tag_and_skip_none() {
     assert!(s.contains(r#""event":"decision""#));
     assert!(s.contains(r#""trigger":"event""#));
     assert!(!s.contains("reason")); // None is skipped
+}
+
+#[test]
+fn alert_serializes_with_notify_flag() {
+    let ev = Event::Alert {
+        kind: "temp".into(),
+        title: "Battery at 45 °C".into(),
+        body: "cool down".into(),
+        notify: true,
+    };
+    let s = serde_json::to_string(&ev).unwrap();
+    assert!(s.contains(r#""event":"alert""#));
+    assert!(s.contains(r#""notify":true"#));
 }
 
 #[test]

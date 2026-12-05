@@ -93,9 +93,14 @@ fn ctx(pkg: &str, profile: &str, enabled: bool) -> SyncCtx {
         profile: Some(profile.to_string()),
         custom_thermal: true,
         rnd_input_suspend: false,
+        wifi_keep: false,
         thread_affinity: enabled,
         app_downscale: BTreeMap::new(),
         display_scale: "off".into(),
+        animation_scale: "off".into(),
+        hide_dev_options: false,
+        dev_hide_apps: Default::default(),
+        prearm: None,
     }
 }
 

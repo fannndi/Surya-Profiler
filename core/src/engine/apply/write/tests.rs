@@ -163,6 +163,45 @@ fn merged_profile_injects_stock_for_missing_keys() {
 }
 
 #[test]
+fn merged_profile_skips_stale_stock_keys() {
+    use std::collections::BTreeMap;
+    let base = Profile {
+        id: "t".into(),
+        label: "T".into(),
+        desc: String::new(),
+        short: String::new(),
+        hidden: false,
+        params: [("kernel.sched_nr_migrate".to_string(), "16".to_string())]
+            .into_iter()
+            .collect(),
+    };
+    let mut stock = BTreeMap::new();
+    stock.insert(
+        "bogus.removed_key".to_string(),
+        SnapValue {
+            path: "/sys/removed".into(),
+            value: "1".into(),
+        },
+    );
+    stock.insert(
+        "policy0.scaling_max_freq".to_string(),
+        SnapValue {
+            path: "/sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq".into(),
+            value: "1804800".into(),
+        },
+    );
+    let merged = merged_profile(&base, Some(stock));
+    assert!(
+        !merged.params.contains_key("bogus.removed_key"),
+        "a removed catalog key must not void the reconcile plan"
+    );
+    assert_eq!(
+        merged.params.get("policy0.scaling_max_freq").unwrap(),
+        "1804800"
+    );
+}
+
+#[test]
 fn merged_profile_without_stock_is_identity() {
     let base = Profile {
         id: "t".into(),

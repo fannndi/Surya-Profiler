@@ -159,6 +159,9 @@ fn restore_once(store: &Store, probe: &ProbeData) -> Result<ApplyReport, String>
         st.active = None;
         st.updated = now_secs();
         st.last_mode = "restore".into();
+        // The stock baseline is authoritative again; no engine-written cap
+        // should be treated as ours after a full restore.
+        st.written.clear();
         store.save_state(&st)?;
         report.active = None;
     } else {

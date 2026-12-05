@@ -82,10 +82,17 @@ internal fun LogCard(logs: List<String>, context: android.content.Context) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                    as android.content.ClipboardManager
-                cm.setPrimaryClip(
-                    android.content.ClipData.newPlainText("SuryaProfiler log", logs.joinToString("\n")),
-                )
+                    as? android.content.ClipboardManager
+                if (cm != null) {
+                    runCatching {
+                        cm.setPrimaryClip(
+                            android.content.ClipData.newPlainText(
+                                "SuryaProfiler log",
+                                logs.joinToString("\n"),
+                            ),
+                        )
+                    }
+                }
             }) { Text("Copy") }
         }
         Column(

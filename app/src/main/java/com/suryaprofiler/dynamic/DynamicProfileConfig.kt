@@ -7,17 +7,17 @@ import com.suryaprofiler.config.ConfigCodec
 import com.suryaprofiler.protocol.ProfileId
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
 /**
  * App-owned user config (`filesDir/config.json`), exposed as StateFlows.
  *
- * Schema 2 is deliberately tiny: service flags, the universal base, the
- * per-app Device-Profile mapping, the automatic thermal takeover, the R&D
- * input-suspend switch, the opt-in Game thread placement, per-app render
- * scale, the optional global display preset and the crash-recovery
- * `restore_pending` marker.
+ * Schema 3 keeps the schema-2 surface (service flags, universal base, app
+ * mapping, thermal takeover, R&D input suspend, thread placement, render and
+ * display scale, developer-options spoof, `restore_pending`) and adds the
+ * opt-in battery-care settings in [DynamicProfileConfigBattery].
  *
  * Ownership: the app is the SINGLE writer; the Rust daemon reads the file
  * (start, `config_changed` hint, mtime fallback). Writes are atomic
@@ -94,6 +94,22 @@ class DynamicProfileConfig private constructor(context: Context) {
         json.put("app_downscale", map)
     }
 
+    /** Per-app Developer options / adb spoof (default off). */
+    private val _hideDevOptions = MutableStateFlow(false)
+    val hideDevOptionsFlow: StateFlow<Boolean> = _hideDevOptions
+    var hideDevOptions: Boolean
+        get() = _hideDevOptions.value
+        set(v) { put { it.put("hide_dev_options", v) } }
+
+    private val _devHideApps = MutableStateFlow<Set<String>>(emptySet())
+    val devHideAppsFlow: StateFlow<Set<String>> = _devHideApps
+
+    fun setDevHideApps(apps: Set<String>): Boolean = put { json ->
+        json.put("dev_hide_apps", JSONArray().also { arr ->
+            apps.map { it.trim() }.filter { it.isNotEmpty() }.sorted().forEach { arr.put(it) }
+        })
+    }
+
     /** Global display preset (`off`, `hd`, `80`, ...). */
     private val _displayScale = MutableStateFlow("off")
     val displayScaleFlow: StateFlow<String> = _displayScale
@@ -119,10 +135,12 @@ class DynamicProfileConfig private constructor(context: Context) {
     init {
         val loaded = loadStrict()
         if (loaded.isFailure) {
-            Log.w(TAG, "config parse failed; failing closed", loaded.exceptionOrNull())
-            applyConfig(
-                AppConfig(enabled = false, dynamic = false, customThermal = false),
-            )
+            Log.w(TAG, "config parse failed; quarantining and failing closed", loaded.exceptionOrNull())
+            quarantineCorrupt(file)
+            val closed = AppConfig(enabled = false, dynamic = false, customThermal = false)
+            applyConfig(closed)
+            writeAtomic(ConfigCodec.encode(closed).toString())
+                .onFailure { Log.w(TAG, "config recovery write failed: $it") }
         } else {
             val raw = loaded.getOrNull() ?: JSONObject()
             val schema = raw.optInt("schema", ConfigCodec.SCHEMA)
@@ -162,6 +180,16 @@ class DynamicProfileConfig private constructor(context: Context) {
         it.put("restore_pending", true)
     }
 
+    /**
+     * Safe disable when this install never tuned anything (no snapshot, no
+     * active profile) and the daemon is unreachable. There is no restore
+     * point to lose; writing OFF+clear is enough.
+     */
+    fun disableWithoutRestore(): Boolean = put {
+        it.put("enabled", false)
+        it.put("restore_pending", false)
+    }
+
     /** Stock restore verified: keep the service disabled and clear the flag. */
     fun confirmServiceOff(): Boolean = put {
         it.put("enabled", false)
@@ -188,11 +216,8 @@ class DynamicProfileConfig private constructor(context: Context) {
         }
     }
 
-    /** Missing file = success(null); corrupt file = failure (never overwrite). */
-    internal fun loadStrict(): Result<JSONObject?> {
-        if (!file.exists()) return Result.success(null)
-        return runCatching { JSONObject(file.readText()) }
-    }
+    /** Missing file = success(null); corrupt file = failure. */
+    internal fun loadStrict(): Result<JSONObject?> = loadConfigStrict(file)
 
     internal fun applyConfig(cfg: AppConfig) {
         _enabled.value = cfg.enabled
@@ -206,6 +231,9 @@ class DynamicProfileConfig private constructor(context: Context) {
         _threadAffinity.value = cfg.threadAffinity
         _appDownscale.value = cfg.appDownscale
         _displayScale.value = cfg.displayScale
+        _hideDevOptions.value = cfg.hideDevOptions
+        _devHideApps.value = cfg.devHideApps
+        BatteryFlows.apply(cfg)
     }
 
     /**
@@ -213,13 +241,28 @@ class DynamicProfileConfig private constructor(context: Context) {
      * daemon. Returns false on a read/parse/write failure; the in-memory
      * StateFlows are not advanced in that case.
      */
-    private fun put(mutate: (JSONObject) -> Unit): Boolean {
+    internal fun put(mutate: (JSONObject) -> Unit): Boolean {
         val written = synchronized(lock) {
+            var corrupt = false
             val loaded = loadStrict().getOrElse {
-                Log.w(TAG, "config write refused: unreadable file")
-                return@synchronized false
+                // A parse failure (not a future schema, which parses) means
+                // the file is corrupt. Quarantine it so one bad byte cannot
+                // permanently block every settings write.
+                Log.w(TAG, "config unreadable; quarantining it", it)
+                quarantineCorrupt(file)
+                corrupt = true
+                null
             }
-            val json = loaded ?: JSONObject()
+            // A recovered corrupt config starts fail-closed: a single battery
+            // toggle must not silently enable the whole tuning service.
+            val json = loaded
+                ?: if (corrupt) {
+                    ConfigCodec.encode(
+                        AppConfig(enabled = false, dynamic = false, customThermal = false),
+                    )
+                } else {
+                    JSONObject()
+                }
             if (json.optInt("schema", ConfigCodec.SCHEMA) > ConfigCodec.SCHEMA) {
                 Log.w(TAG, "config write refused: newer schema on disk")
                 return@synchronized false
@@ -239,14 +282,5 @@ class DynamicProfileConfig private constructor(context: Context) {
         return written
     }
 
-    internal fun writeAtomic(body: String): Result<Unit> = runCatching {
-        val tmp = File(file.parentFile, "$FILE.tmp")
-        tmp.writeText(body)
-        if (!tmp.renameTo(file)) {
-            // rename failed (unexpected, same filesystem) — surface the
-            // error instead of silently writing the target non-atomically
-            tmp.delete()
-            throw IllegalStateException("atomic rename failed")
-        }
-    }
+    internal fun writeAtomic(body: String): Result<Unit> = writeConfigAtomic(file, body)
 }

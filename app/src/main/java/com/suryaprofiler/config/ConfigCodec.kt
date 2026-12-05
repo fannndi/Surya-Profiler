@@ -2,9 +2,10 @@ package com.suryaprofiler.config
 
 import com.suryaprofiler.protocol.ProfileId
 import com.suryaprofiler.protocol.strOrNull
+import org.json.JSONArray
 import org.json.JSONObject
 
-/** Pure schema-2 config model. No Android imports, so it is JVM-testable. */
+/** Pure schema-3 config model. No Android imports, so it is JVM-testable. */
 data class AppConfig(
     val enabled: Boolean = true,
     val dynamic: Boolean = true,
@@ -23,6 +24,26 @@ data class AppConfig(
     val displayScale: String = "off",
     /** Daemon log level (error|warn|info|debug); null = env/default. */
     val logLevel: String? = null,
+    /** Per-app Developer options / adb spoof (default off). */
+    val hideDevOptions: Boolean = false,
+    /** Packages protected by the developer-options spoof. */
+    val devHideApps: Set<String> = emptySet(),
+    /** Battery temperature warning (read-only telemetry). */
+    val tempWarn: Boolean = false,
+    val tempWarnC: Float = 45f,
+    /** Screen-off drain report + high-drain notification. */
+    val drainAlert: Boolean = false,
+    val drainAlertRate: Float = 1.5f,
+    /** Optional system animation scale: `off`, `75`, `50`. */
+    val animationScale: String = "off",
+    /** Opt-in background-app hibernation after screen-off. */
+    val hibernateApps: Boolean = false,
+    val hibernateMin: Int = 5,
+    val hibernateMode: String = "kill",
+    val hibernatePkgs: Set<String> = emptySet(),
+    val protectedApps: Set<String> = emptySet(),
+    /** Keep Wi-Fi on while the screen is off (only if it was on at screen-off). */
+    val wifiKeep: Boolean = false,
 )
 
 /**
@@ -34,7 +55,7 @@ data class AppConfig(
  * - unknown profile ids are ignored (never reach the engine).
  */
 object ConfigCodec {
-    const val SCHEMA = 2
+    const val SCHEMA = 3
 
     fun decode(json: JSONObject): AppConfig {
         val base = ProfileId.from(json.optString("base_profile"))
@@ -48,7 +69,8 @@ object ConfigCodec {
                     ?.let { map[pkg] = it }
             }
         }
-        // Legacy schema-1 mirror: the extended source wins for the mapping.
+        // Legacy schema-1 mirror: the extended schema-1 record wins when both
+        // keys exist (matches the migration contract and its test).
         json.optJSONObject("app_profiles")?.let { obj ->
             obj.keys().forEach { pkg ->
                 ProfileId.from(obj.optJSONObject(pkg)?.optString("profile"))
@@ -76,6 +98,38 @@ object ConfigCodec {
             } ?: emptyMap(),
             displayScale = json.optString("display_scale", "off").ifBlank { "off" },
             logLevel = json.strOrNull("log_level"),
+            hideDevOptions = json.optBoolean("hide_dev_options", false),
+            devHideApps = json.optJSONArray("dev_hide_apps")?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            } ?: emptySet(),
+            tempWarn = json.optBoolean("temp_warn", false),
+            tempWarnC = json.optDouble("temp_warn_c", 45.0).toFloat(),
+            drainAlert = json.optBoolean("drain_alert", false),
+            drainAlertRate = json.optDouble("drain_alert_rate", 1.5).toFloat(),
+            animationScale = json.optString("animation_scale", "off").ifBlank { "off" },
+            hibernateApps = json.optBoolean("hibernate_apps", false),
+            hibernateMin = json.optInt("hibernate_min", 5).coerceIn(2, 60),
+            hibernateMode = json.optString("hibernate_mode", "kill")
+                .let { if (it == "stop") "stop" else "kill" },
+            hibernatePkgs = json.optJSONArray("hibernate_pkgs")?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            } ?: emptySet(),
+            protectedApps = json.optJSONArray("protected_apps")?.let { arr ->
+                buildSet {
+                    for (i in 0 until arr.length()) {
+                        arr.optString(i).takeIf { it.isNotBlank() }?.let(::add)
+                    }
+                }
+            } ?: emptySet(),
+            wifiKeep = json.optBoolean("wifi_keep", false),
         )
     }
 
@@ -97,4 +151,23 @@ object ConfigCodec {
         })
         .put("display_scale", config.displayScale)
         .putOpt("log_level", config.logLevel)
+        .put("hide_dev_options", config.hideDevOptions)
+        .put("dev_hide_apps", JSONArray().also { arr ->
+            config.devHideApps.sorted().forEach { arr.put(it) }
+        })
+        .put("temp_warn", config.tempWarn)
+        .put("temp_warn_c", config.tempWarnC.toDouble())
+        .put("drain_alert", config.drainAlert)
+        .put("drain_alert_rate", config.drainAlertRate.toDouble())
+        .put("animation_scale", config.animationScale)
+        .put("hibernate_apps", config.hibernateApps)
+        .put("hibernate_min", config.hibernateMin)
+        .put("hibernate_mode", config.hibernateMode)
+        .put("hibernate_pkgs", JSONArray().also { arr ->
+            config.hibernatePkgs.sorted().forEach { arr.put(it) }
+        })
+        .put("protected_apps", JSONArray().also { arr ->
+            config.protectedApps.sorted().forEach { arr.put(it) }
+        })
+        .put("wifi_keep", config.wifiKeep)
 }

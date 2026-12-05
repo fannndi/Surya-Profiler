@@ -189,7 +189,10 @@ impl Bridge {
                     changed = true;
                 }
                 Err(e) => {
-                    self.log_event(format!("thermal: reinstall failed: {e}"));
+                    // Without the backoff this path retries (and fsyncs
+                    // holds.json) on every 3 s sync while a foreign map or a
+                    // disk error keeps install_all failing.
+                    self.thermal_failed(st, desired.id(), format!("reinstall failed: {e}"));
                     return changed;
                 }
             }
@@ -241,6 +244,11 @@ impl Bridge {
                 }
                 SelectOutcome::Failed(e) => {
                     self.repair_after_select_failure(&e);
+                    // Do not keep claiming the old profile as selected: the
+                    // next sync (after backoff) must retry the select instead
+                    // of taking the `live == target && profile unchanged`
+                    // fast path forever.
+                    st.holds.thermal_profile = None;
                     self.thermal_failed(st, desired.id(), format!("select failed: {e}"));
                 }
             }

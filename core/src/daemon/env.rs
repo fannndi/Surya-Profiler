@@ -20,6 +20,7 @@ fn sample_ms() -> u64 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(ENV_SAMPLE_MS)
+        .max(250)
 }
 
 /// Starts the sampler thread (first sample immediately, then cadence).

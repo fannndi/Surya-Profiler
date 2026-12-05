@@ -27,83 +27,6 @@ internal fun HomeViewModel.apply(profileId: String) {
     }
 }
 
-/**
- * Service on: the daemon is the single writer — write the base, ask it
- * to apply now, wait for the applied event (it carries real counters).
- */
-internal suspend fun HomeViewModel.applyViaDaemon(profileId: String) {
-    // capture the seq BEFORE writing config: the config_changed hint can
-    // make the daemon re-evaluate and emit an applied event that bumps
-    // the seq before set_base is sent.
-    val seq = DynamicProfileState.currentAppliedSeq()
-    config.baseProfile = profileId
-    if (config.baseProfile != profileId) {
-        _state.update { it.copy(busy = null, error = "Could not persist the base profile") }
-        return
-    }
-    val sent = DaemonLink.send(DaemonCommands.setBase(ProfileId.require(profileId)))
-    val ev = if (sent) {
-        withTimeoutOrNull(15_000) {
-            DynamicProfileState.appliedEvents
-                .filterNotNull()
-                .first { it.seq > seq && it.profile == profileId && it.reason == "base" }
-        }
-    } else {
-        null
-    }
-    val status = runCatching { Tuner.status() }.getOrNull()
-    val cards = refreshPlans()
-    val report = ev?.let {
-        ApplyReport(
-            mode = "apply",
-            profile = it.profile,
-            wrote = it.wrote,
-            unchanged = 0,
-            verified = it.verified,
-            failed = it.failed,
-            locked = emptyList(),
-            results = emptyList(),
-            ok = it.ok,
-            snapshotCreated = false,
-            active = if (it.ok) it.profile else null,
-        )
-    }
-    _state.update {
-        it.copy(
-            busy = null,
-            report = report,
-            status = status,
-            cards = cards,
-            error = if (ev == null) "Daemon did not confirm the apply" else null,
-        )
-    }
-}
-
-/** Service off: direct CLI apply (no daemon available). */
-internal suspend fun HomeViewModel.applyViaCli(profileId: String) {
-    runCatching {
-        val report = Tuner.apply(profileId)
-        report to Tuner.status()
-    }.onSuccess { (report, status) ->
-        if (report.ok) config.baseProfile = profileId
-        // mirror into the shared dynamic profile state so the Service row
-        // shows the manual decision with a fresh reason (the service
-        // will overwrite both on its next own decision)
-        if (report.ok) {
-            DynamicProfileState.appliedProfile.value = profileId
-            DynamicProfileState.reason.value = null
-        }
-        val cards = refreshPlans()
-        _state.update {
-            it.copy(busy = null, report = report, status = status, cards = cards)
-        }
-    }.onFailure { e ->
-        _state.update {
-            it.copy(busy = null, error = "Apply failed: ${e.message ?: e}")
-        }
-    }
-}
-
 /** Switch toggle: ON starts the service; OFF restores stock + stops. */
 internal fun HomeViewModel.onServiceToggle(v: Boolean) {
     if (v) {
@@ -159,22 +82,80 @@ internal fun HomeViewModel.cancelServiceOff() {
     _state.update { it.copy(confirmServiceOff = false) }
 }
 
+private fun HomeViewModel.startServiceEnabledNow() {
+    // ON during an in-flight OFF cancels it via the generation check.
+    serviceGeneration++
+    config.enabled = true
+    if (!config.enabled) {
+        _state.update { it.copy(busy = null, error = "Could not persist enabled=true; retry") }
+        return
+    }
+    if (!DynamicProfileService.start(getApplication())) {
+        config.enabled = false
+        _state.update { it.copy(busy = null, error = "Failed to start service: start rejected") }
+    } else {
+        _state.update { it.copy(busy = null, error = null) }
+    }
+}
+
 internal fun HomeViewModel.setServiceEnabled(v: Boolean) {
     if (v) {
-        // ON during an in-flight OFF cancels it via the generation check.
-        serviceGeneration++
-        config.enabled = true
-        if (!config.enabled) {
-            _state.update { it.copy(error = "Could not persist enabled=true; retry") }
+        // A crash mid-OFF leaves enabled=false + restore_pending=true. Do
+        // not start a new tuning session on a possibly half-restored device:
+        // finish the pending restore first, then enable.
+        if (config.restorePending) {
+            if (_state.value.busy != null) return
+            _state.update { it.copy(busy = "restore-pending", error = null) }
+            viewModelScope.launch(Dispatchers.IO) {
+                val report = runCatching { StockRestore.restore() }.getOrNull()
+                if (report?.ok == true && config.confirmServiceOff()) {
+                    startServiceEnabledNow()
+                } else {
+                    // Keep the crash-recovery marker and stay OFF; do not
+                    // silently turn the service back ON on a half-restored
+                    // device.
+                    config.beginServiceOff()
+                    _state.update {
+                        it.copy(
+                            busy = null,
+                            error = "Pending restore was not confirmed; the service stays off. " +
+                                "Retry when root is available.",
+                        )
+                    }
+                }
+            }
             return
         }
-        if (!DynamicProfileService.start(getApplication())) {
-            config.enabled = false
-            _state.update { it.copy(error = "Failed to start service: start rejected") }
-        }
+        startServiceEnabledNow()
         return
     }
     if (_state.value.busy != null) return
+    // A never-tuned install (no snapshot, no active profile) with no daemon
+    // cannot restore — but there is nothing to restore. Let the user disable
+    // it even when root was revoked or the binary is missing. A failed
+    // restore must still keep the service ON when a tuning exists.
+    val st = _state.value.status
+    if (!DaemonLink.connected() && st != null && st.snapshot == null && st.active == null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (config.disableWithoutRestore()) {
+                runCatching { DynamicProfileService.stop(getApplication()) }
+                _state.update {
+                    it.copy(
+                        busy = null,
+                        report = null,
+                        serviceReason = null,
+                        status = it.status?.copy(active = null),
+                        error = null,
+                    )
+                }
+            } else {
+                _state.update {
+                    it.copy(busy = null, error = "Could not persist the service OFF state")
+                }
+            }
+        }
+        return
+    }
     // OFF = true stock restore: release holds + write stock.json back,
     // verify, then stop. `restore_pending` is persisted first so a process
     // death mid-restore is retried on the next launch. A failed restore

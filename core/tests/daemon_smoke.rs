@@ -60,7 +60,7 @@ fn daemon_smoke_full_decision_path() {
     // 1. hello handshake -> hello + initial state
     d.send(json!({"cmd":"hello"}));
     let hello = d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
-    assert_eq!(hello["version"], 3);
+    assert_eq!(hello["version"], 4);
 
     // 2. screen on/unlocked + foreground whatsapp -> applies base (balance)
     d.send(json!({"cmd":"screen","on":true,"locked":false}));
@@ -280,7 +280,7 @@ fn daemon_diag_stats_and_env_events() {
 
     // startup handshake: hello -> state -> env (the sampler emits immediately)
     let hello = d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
-    assert_eq!(hello["version"], 3);
+    assert_eq!(hello["version"], 4);
     let env_ev = d.wait_for(|v| v["event"] == "env", Duration::from_secs(5));
     assert_eq!(env_ev["env"]["battery_pct"], 95);
     assert_eq!(env_ev["env"]["charging"], true);
@@ -1157,5 +1157,85 @@ fn clean_releases_input_suspend_hold_without_a_daemon() {
         "0",
         "input_suspend must be restored without a daemon"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn user_present_forces_screen_on() {
+    let dir = tmp("user-present-screen");
+    let cfg = dir.join("config.json");
+    std::fs::write(
+        &cfg,
+        r#"{"schema":3,"enabled":true,"dynamic":true,"base_profile":"balance"}"#,
+    )
+    .unwrap();
+    let mut d = Daemon::spawn(&dir, &cfg);
+    d.send(json!({"cmd":"hello"}));
+    d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
+    d.send(json!({"cmd":"screen","on":false,"locked":false}));
+    d.wait_for(
+        |v| v["event"] == "state" && v["state"]["screen_on"] == false,
+        Duration::from_secs(5),
+    );
+    // MIUI may deliver USER_PRESENT without ACTION_SCREEN_ON; the daemon
+    // must not stay in the sleep profile for the whole session.
+    d.send(json!({"cmd":"user_present"}));
+    d.wait_for(
+        |v| v["event"] == "state" && v["state"]["screen_on"] == true,
+        Duration::from_secs(5),
+    );
+    d.send(json!({"cmd":"shutdown"}));
+    let _ = d.wait_for(|v| v["event"] == "bye", Duration::from_secs(5));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn re_enable_after_a_completed_restore_resumes_the_daemon() {
+    let dir = tmp("restore-resume");
+    let cfg = dir.join("config.json");
+    std::fs::write(
+        &cfg,
+        r#"{"schema":3,"enabled":true,"dynamic":true,"base_profile":"balance","custom_thermal":false}"#,
+    )
+    .unwrap();
+    let gov = dir.join("fake-root/sys/devices/system/cpu/cpufreq/policy0/scaling_governor");
+    std::fs::create_dir_all(gov.parent().unwrap()).unwrap();
+    std::fs::write(&gov, "schedutil\n").unwrap();
+
+    let mut d = Daemon::spawn(&dir, &cfg);
+    d.send(json!({"cmd":"hello"}));
+    d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
+    d.send(json!({"cmd":"screen","on":true,"locked":false}));
+    d.send(json!({"cmd":"fg","pkg":"com.whatsapp"}));
+    d.wait_for(
+        |v| v["event"] == "applied" && v["profile"] == "balance" && v["ok"] == true,
+        Duration::from_secs(10),
+    );
+
+    // The app writes enabled=false before the restore; a later ON must be
+    // able to leave the successful-restore latch instead of staying inert.
+    std::fs::write(
+        &cfg,
+        r#"{"schema":3,"enabled":false,"dynamic":true,"base_profile":"balance","custom_thermal":false}"#,
+    )
+    .unwrap();
+    d.send(json!({"cmd":"config_changed"}));
+    d.send(json!({"cmd":"restore"}));
+    let restored = d.wait_for(|v| v["event"] == "restored", Duration::from_secs(15));
+    assert_eq!(restored["ok"], true, "restore must complete: {restored:?}");
+
+    std::fs::write(
+        &cfg,
+        r#"{"schema":3,"enabled":true,"dynamic":true,"base_profile":"balance","custom_thermal":false}"#,
+    )
+    .unwrap();
+    d.send(json!({"cmd":"config_changed"}));
+    let applied = d.wait_for(
+        |v| v["event"] == "applied" && v["profile"] == "balance" && v["ok"] == true,
+        Duration::from_secs(10),
+    );
+    assert_eq!(applied["profile"], "balance");
+    d.send(json!({"cmd":"shutdown"}));
+    let _ = d.wait_for(|v| v["event"] == "bye", Duration::from_secs(10));
     let _ = std::fs::remove_dir_all(&dir);
 }

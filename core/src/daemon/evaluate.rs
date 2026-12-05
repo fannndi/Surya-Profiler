@@ -34,6 +34,15 @@ impl Runtime {
         if self.restoring {
             return;
         }
+        // A failed apply grows a short retry backoff. Explicit config/pack
+        // reloads and the watchdog/freq audit still bypass it.
+        if !matches!(trigger, "config" | "profiles" | "watchdog" | "freq_audit")
+            && self
+                .apply_backoff_until
+                .is_some_and(|until| Instant::now() < until)
+        {
+            return;
+        }
         let cfg = self.config.get().clone();
         if !cfg.enabled {
             // the app owns lifecycle: it stops the service (and thus us)
@@ -143,9 +152,21 @@ impl Runtime {
             profile,
             custom_thermal: cfg.custom_thermal,
             rnd_input_suspend: cfg.rnd_input_suspend,
+            wifi_keep: cfg.wifi_keep,
             thread_affinity: cfg.thread_affinity,
             app_downscale: cfg.app_downscale.clone(),
             display_scale: cfg.display_scale.clone(),
+            animation_scale: cfg.animation_scale.clone(),
+            hide_dev_options: cfg.hide_dev_options,
+            dev_hide_apps: cfg.dev_hide_apps.clone(),
+            prearm: if self
+                .prearm_at
+                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+            {
+                self.prearm.clone()
+            } else {
+                None
+            },
         }
     }
 
@@ -177,6 +198,11 @@ impl Runtime {
         // decision loop itself stays idle while the screen is off.
         if !self.screen_on && self.config.get().enabled && ticks.is_multiple_of(PERIODIC_TICKS) {
             let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
+        }
+        // A failed sleep apply must not wait for the 30 min watchdog. The
+        // apply backoff (and its explicit bypass list) rate-limits this.
+        if !self.screen_on && self.config.get().enabled && !self.restoring && !self.reconciled {
+            self.evaluate("sleep_retry", None);
         }
         // Freq floor audit: rate-limits itself to ~15 s; cheap (2 file reads).
         self.freq_audit_tick();

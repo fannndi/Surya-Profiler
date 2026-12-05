@@ -111,6 +111,82 @@ fn exact_reconcile_never_raises_a_stricter_live_freq_max() {
 }
 
 #[test]
+fn floor_above_cap_is_locked_after_opp_rounding() {
+    let p = profile(&[
+        ("policy0.scaling_max_freq", "1700000"),
+        ("policy0.scaling_min_freq", "1700000"),
+    ]);
+    let plan = build_plan(&p, &fake_probe());
+    let max = plan
+        .ops
+        .iter()
+        .find(|o| o.key == "policy0.scaling_max_freq")
+        .unwrap();
+    let min = plan
+        .ops
+        .iter()
+        .find(|o| o.key == "policy0.scaling_min_freq")
+        .unwrap();
+    assert_eq!(max.resolved, "1612800");
+    assert_eq!(min.resolved, "1708800");
+    assert!(
+        matches!(min.status, OpStatus::Locked(_)),
+        "min above resolved max must be Locked, got {:?}",
+        min.status
+    );
+}
+
+#[test]
+fn engine_written_cap_can_be_raised_by_a_new_profile() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1804800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "1708800"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1708800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+
+    // The engine wrote 1708800 for the previous profile; the new profile
+    // must be allowed to raise it to 1804800.
+    let plan = build_plan_with_written(&p, &probe, true, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+
+    // A cap lowered by something else (thermal/QoS) is not ours and must
+    // still win.
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "1209600"),
+    );
+    let plan = build_plan_with_written(&p, &probe, true, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Unchanged);
+}
+
+#[test]
+fn engine_written_floor_can_be_lowered_by_a_new_profile() {
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_min_freq", "576000")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_min_freq".into(),
+        entry_state(true, "1612800"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_min_freq".to_string(),
+        "1612800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, true, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+}
+
+#[test]
 fn governor_not_available_is_locked() {
     let p = profile(&[("policy0.scaling_governor", "performance")]);
     let plan = build_plan(&p, &fake_probe());

@@ -10,75 +10,13 @@
 //! writes it back. While a saver hold is active the arbiter must see the
 //! USER's value, not our transient write (attribution).
 
+mod dev_options;
+mod release;
+
+pub use dev_options::{DevOptionsAction, DevOptionsSaved};
 use serde::{Deserialize, Serialize};
 
-/// Outcome of releasing every bridge hold for Service OFF / clean exit.
-///
-/// Every surface must be restored successfully before the service may stop.
-/// A `false` field means the live device may still carry our value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReleaseReport {
-    pub saver_ok: bool,
-    pub input_suspend_ok: bool,
-    pub thermal_ok: bool,
-    /// Thread placement (opt-in) captured affinity restore.
-    #[serde(default)]
-    pub affinity_ok: bool,
-    /// Per-app render-scale holds (cmd game downscale) restore.
-    #[serde(default)]
-    pub downscale_ok: bool,
-    /// Global display preset (wm size/density) restore.
-    #[serde(default)]
-    pub display_ok: bool,
-}
-
-impl Default for ReleaseReport {
-    fn default() -> Self {
-        ReleaseReport {
-            saver_ok: true,
-            input_suspend_ok: true,
-            thermal_ok: true,
-            affinity_ok: true,
-            downscale_ok: true,
-            display_ok: true,
-        }
-    }
-}
-
-impl ReleaseReport {
-    pub fn ok(&self) -> bool {
-        self.saver_ok
-            && self.input_suspend_ok
-            && self.thermal_ok
-            && self.affinity_ok
-            && self.downscale_ok
-            && self.display_ok
-    }
-
-    /// Machine-readable failure names for logs/diagnostics.
-    pub fn failures(&self) -> Vec<&'static str> {
-        let mut out = Vec::new();
-        if !self.saver_ok {
-            out.push("saver");
-        }
-        if !self.input_suspend_ok {
-            out.push("input_suspend");
-        }
-        if !self.thermal_ok {
-            out.push("thermal");
-        }
-        if !self.affinity_ok {
-            out.push("affinity");
-        }
-        if !self.downscale_ok {
-            out.push("downscale");
-        }
-        if !self.display_ok {
-            out.push("display");
-        }
-        out
-    }
-}
+pub use release::ReleaseReport;
 
 #[derive(Debug)]
 pub enum SaverAction {
@@ -107,6 +45,10 @@ pub struct Holds {
     pub input_suspend_held: bool,
     /// The node value before the R&D suspend (None = assume "0").
     pub input_suspend_saved: Option<String>,
+    /// True while developer options / adb are spoofed to off for a target app.
+    pub dev_options_held: bool,
+    /// The user's real values captured on the first engage.
+    pub dev_options_saved: DevOptionsSaved,
     /// True while our custom thermal map/configs are installed and owned.
     pub thermal_held: bool,
     /// `sconfig` value before the takeover (usually 0).
@@ -120,7 +62,7 @@ pub struct Holds {
 impl Holds {
     /// True when any surface is currently held by the bridge.
     pub fn any_held(&self) -> bool {
-        self.saver_held || self.input_suspend_held || self.thermal_held
+        self.saver_held || self.input_suspend_held || self.thermal_held || self.dev_options_held
     }
 
     /// `live` = current battery-saver state; `want` = bridge wants ON.
@@ -227,6 +169,10 @@ pub struct HoldsFile {
     #[serde(default, alias = "bypass_saved")]
     pub input_suspend_saved: Option<String>,
     #[serde(default)]
+    pub dev_options_held: bool,
+    #[serde(default)]
+    pub dev_options_saved: DevOptionsSaved,
+    #[serde(default)]
     pub thermal_held: bool,
     #[serde(default)]
     pub thermal_saved_sconfig: Option<i32>,
@@ -244,6 +190,8 @@ pub struct HoldsInfo {
     pub input_suspend_held: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_suspend_saved: Option<String>,
+    #[serde(default)]
+    pub dev_options_held: bool,
     pub thermal_held: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thermal_saved_sconfig: Option<i32>,
@@ -268,6 +216,11 @@ pub struct HoldsInfo {
     pub display_held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_preset: Option<String>,
+    /// Optional system animation-scale hold.
+    #[serde(default)]
+    pub animation_held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_preset: Option<String>,
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * a report with `ok=false`; callers must keep the service ON.
  */
 object StockRestore {
-    private const val TIMEOUT_MS = 15_000L
+    private const val TIMEOUT_MS = 30_000L
 
     suspend fun restore(): ApplyReport? {
         if (!DaemonLink.connected()) {

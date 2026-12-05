@@ -1,5 +1,7 @@
 use super::*;
 use crate::daemon::test_util::tmpdir;
+use std::fs;
+use std::path::Path;
 
 fn write(path: &Path, body: &str) {
     fs::write(path, body).unwrap();
@@ -134,6 +136,38 @@ fn thread_affinity_is_opt_in() {
     assert!(c.thread_affinity);
     let c: DaemonConfig = serde_json::from_str(r#"{"app_map":{"com.g":"game"}}"#).unwrap();
     assert!(!c.thread_affinity, "missing key stays off");
+}
+
+#[test]
+fn battery_care_keys_roundtrip_with_defaults() {
+    let c = DaemonConfig::default();
+    assert!(!c.temp_warn && !c.drain_alert);
+    assert_eq!(c.temp_warn_c, 45.0);
+    assert_eq!(c.drain_alert_rate, 1.5);
+    assert_eq!(c.animation_scale, "off");
+    assert!(!c.hibernate_apps);
+    assert_eq!(c.hibernate_min, 5);
+    assert_eq!(c.hibernate_mode, "kill");
+    assert!(!c.wifi_keep);
+
+    let c: DaemonConfig = serde_json::from_str(
+        r#"{"temp_warn":true,"temp_warn_c":42.0,"drain_alert":true,
+            "drain_alert_rate":2.0,"animation_scale":"75",
+            "hibernate_apps":true,"hibernate_min":10,"hibernate_mode":"stop",
+            "hibernate_pkgs":["com.a","com.b"],"protected_apps":["com.keep"],
+            "wifi_keep":true}"#,
+    )
+    .unwrap();
+    assert!(c.temp_warn && c.drain_alert);
+    assert_eq!(c.temp_warn_c, 42.0);
+    assert_eq!(c.drain_alert_rate, 2.0);
+    assert_eq!(c.animation_scale, "75");
+    assert!(c.hibernate_apps);
+    assert_eq!(c.hibernate_min, 10);
+    assert_eq!(c.hibernate_mode, "stop");
+    assert_eq!(c.hibernate_pkgs.len(), 2);
+    assert!(c.protected_apps.contains("com.keep"));
+    assert!(c.wifi_keep);
 }
 
 #[test]

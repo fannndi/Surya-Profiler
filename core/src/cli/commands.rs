@@ -1,6 +1,7 @@
 //! One-shot CLI commands.
 
 use super::*;
+use surya_profiler_core::privacy;
 
 pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
     let store = Store::new(&a.state_dir);
@@ -33,7 +34,7 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
             if a.cmd == "apply" {
                 require_root()?;
                 // Single writer: the daemon owns the device while it runs.
-                daemon::ensure_no_daemon(&a.state_dir)?;
+                let _writer_guard = daemon::ensure_no_daemon(&a.state_dir)?;
             }
             let files = store.load_profiles(a.profiles.as_deref())?;
             let profile = files.profiles.iter().find(|p| p.id == id).ok_or_else(|| {
@@ -50,14 +51,16 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
             match a.cmd.as_str() {
                 "plan" => {
                     let p = probe::probe();
-                    let plan = build_plan(profile, &p);
+                    let plan =
+                        build_plan_with_written(profile, &p, false, &store.load_state().written);
                     let json = serde_json::to_string_pretty(&plan).map_err(|e| e.to_string())?;
                     let code = if plan.ok { 0 } else { 1 };
                     Ok((code, json))
                 }
                 "verify" => {
                     let p = probe::probe();
-                    let plan = build_plan(profile, &p);
+                    let plan =
+                        build_plan_with_written(profile, &p, false, &store.load_state().written);
                     let report = apply::verify_plan(&store, &plan);
                     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
                     let code = if report.ok { 0 } else { 2 };
@@ -65,7 +68,8 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
                 }
                 _ => {
                     // apply probes + plans internally (pass-2 included)
-                    let report = apply::apply_with_pass2(&store, profile, true)?;
+                    let report =
+                        apply::apply_with_pass2(&store, profile, true, a.profiles.as_deref())?;
                     let json = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
                     let code = if report.ok { 0 } else { 2 };
                     Ok((code, json))
@@ -74,7 +78,7 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
         }
         "restore" => {
             require_root()?;
-            daemon::ensure_no_daemon(&a.state_dir)?;
+            let _writer_guard = daemon::ensure_no_daemon(&a.state_dir)?;
             // Release holds first: a thermal cpufreq cap can clamp engine
             // restore writes and turn a clean stop into a false failure.
             let release = daemon::clean_holds(&a.state_dir);
@@ -89,13 +93,14 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
         }
         "clean" => {
             require_root()?;
-            daemon::ensure_no_daemon(&a.state_dir)?;
+            let _writer_guard = daemon::ensure_no_daemon(&a.state_dir)?;
             let release = daemon::clean_holds(&a.state_dir);
             let payload = serde_json::json!({
                 "ok": release.ok(),
                 "saver_ok": release.saver_ok,
                 "input_suspend_ok": release.input_suspend_ok,
                 "thermal_ok": release.thermal_ok,
+                "dev_options_ok": release.dev_options_ok,
                 "failed_surfaces": release.failures(),
             });
             let json = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
@@ -104,9 +109,48 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
         }
         "thermal-clean" => {
             require_root()?;
-            daemon::ensure_no_daemon(&a.state_dir)?;
+            let _writer_guard = daemon::ensure_no_daemon(&a.state_dir)?;
             daemon::cleanup_thermal()?;
             Ok((0, serde_json::json!({ "ok": true }).to_string()))
+        }
+        "privacy" => {
+            let action = a.id.as_deref().unwrap_or("status");
+            let status = match action {
+                "status" => privacy::status(),
+                "install" => {
+                    require_root()?;
+                    privacy::install()?
+                }
+                "remove" => {
+                    require_root()?;
+                    privacy::remove()?
+                }
+                "apply" => {
+                    require_root()?;
+                    privacy::apply_now()?;
+                    privacy::status()
+                }
+                "unapply" => {
+                    require_root()?;
+                    privacy::unapply_now()?;
+                    privacy::status()
+                }
+                other => {
+                    return Err(format!(
+                        "unknown privacy action '{other}' (status|install|remove|apply|unapply)"
+                    ))
+                }
+            };
+            let json = serde_json::to_string_pretty(&status).map_err(|e| e.to_string())?;
+            Ok((0, json))
+        }
+        "insight" => {
+            let kind = a.id.clone().unwrap_or_else(|| "wakeups".into());
+            let payload = surya_profiler_core::daemon::insight::cli(&kind, a.mark, &a.state_dir);
+            Ok((
+                0,
+                serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?,
+            ))
         }
         "catalog" => {
             // Full parameter catalog (used by tools/owner-map-audit.sh and
@@ -127,10 +171,12 @@ pub(super) fn run(a: &Args) -> Result<(i32, String), String> {
         "doctor" => {
             // environment self-check (device debugging without the app);
             // --fix-thermal additionally removes foreign thermal ships.
-            if a.fix_thermal {
+            let _writer_guard = if a.fix_thermal {
                 require_root()?;
-                daemon::ensure_no_daemon(&a.state_dir)?;
-            }
+                Some(daemon::ensure_no_daemon(&a.state_dir)?)
+            } else {
+                None
+            };
             let config = a
                 .config
                 .clone()

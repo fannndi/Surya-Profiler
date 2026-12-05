@@ -2,10 +2,13 @@
 
 use super::store::{ensure_snapshot, ensure_stock, Store};
 
+mod pass2;
+pub use pass2::apply_with_pass2;
+
 use super::verify::verified_readback;
 use super::{now_secs, ApplyReport, LockedKey, WriteResult};
 use crate::engine::catalog;
-use crate::engine::plan::{build_plan_opt, OpStatus, Plan, PlannedOp};
+use crate::engine::plan::{build_plan_with_written, OpStatus, Plan, PlannedOp};
 use crate::engine::probe::{self, ProbeData};
 
 pub(super) fn write_one(op_path: &str, resolved: &str) -> Result<(), String> {
@@ -152,14 +155,37 @@ pub fn apply_plan(store: &Store, plan: &Plan, probe: &ProbeData) -> Result<Apply
         }
     }
 
-    if report.failed == 0 {
-        let mut st = store.load_state();
+    let mut st = store.load_state();
+    for res in &report.results {
+        if res.verified {
+            st.written.insert(res.key.clone(), res.resolved.clone());
+        }
+    }
+    // An all-locked plan on a real device did not apply anything. Do not
+    // mark the profile active; the CLI must not exit 0 for a profile whose
+    // every write was rejected. Host simulations (fake root) keep the
+    // documented all-missing success, matching EngineApplier's rule.
+    let host_sim_ok = probe::allow_env_overrides()
+        && report.failed == 0
+        && !report
+            .locked
+            .iter()
+            .any(|l| l.reason.starts_with("write rejected"));
+    let applied = report.wrote > 0 || report.unchanged > 0 || plan.ops.is_empty() || host_sim_ok;
+    if !applied && !probe::allow_env_overrides() && report.failed == 0 {
+        report.ok = false;
+    }
+    if report.failed == 0 && applied {
         st.active = Some(plan.profile_id.clone());
         st.updated = now_secs();
         st.last_mode = "apply".into();
         store.save_state(&st)?;
     } else {
-        report.active = store.load_state().active;
+        // A partial apply can still have written a cap/floor. Persisting the
+        // verified values lets the next plan raise/lower them again instead
+        // of mistaking them for an external thermal/QoS clamp.
+        let _ = store.save_state(&st);
+        report.active = st.active;
     }
     Ok(report)
 }
@@ -178,9 +204,19 @@ fn merged_profile(
     let mut params = base.params.clone();
     if let Some(stock) = stock {
         for (k, v) in stock {
-            if !params.contains_key(&k) && !v.value.is_empty() {
-                params.insert(k, v.value);
+            if params.contains_key(&k) || v.value.is_empty() {
+                continue;
             }
+            // A stock file outlives catalog edits. Never inject a key that
+            // is no longer writable: an unknown/forbidden key would make the
+            // whole reconcile plan void (`plan.errors`) and every apply fail.
+            let Some(entry) = catalog::find(&k) else {
+                continue;
+            };
+            if catalog::guard_path(entry.path).is_err() {
+                continue;
+            }
+            params.insert(k, v.value);
         }
     }
     crate::engine::profile::Profile {
@@ -191,102 +227,6 @@ fn merged_profile(
         hidden: base.hidden,
         params,
     }
-}
-
-pub fn apply_with_pass2(
-    store: &Store,
-    profile: &crate::engine::profile::Profile,
-    reconcile: bool,
-) -> Result<ApplyReport, String> {
-    let p = probe::probe();
-    ensure_stock(store, &p, None)?;
-    let reconciled = if reconcile {
-        Some(merged_profile(
-            profile,
-            store.load_stock_strict()?.map(|s| s.values),
-        ))
-    } else {
-        None
-    };
-    let eff = reconciled.as_ref().unwrap_or(profile);
-    let plan = build_plan_opt(eff, &p, reconcile);
-    let mut report = apply_plan(store, &plan, &p)?;
-
-    let pass1_locked: std::collections::BTreeSet<String> =
-        report.locked.iter().map(|l| l.key.clone()).collect();
-    if report
-        .locked
-        .iter()
-        .any(|l| l.reason.contains("node missing"))
-    {
-        let p2 = probe::probe();
-        let plan2 = build_plan_opt(eff, &p2, reconcile);
-        if plan2.ok {
-            let r2 = apply_plan(store, &plan2, &p2)?;
-            // Aggregate only keys pass-2 actually re-wrote. A pass-2
-            // "unchanged" is new information only for a key pass-1 had
-            // locked; everything else was already counted in pass 1.
-            let already: std::collections::BTreeSet<String> =
-                report.results.iter().map(|r| r.key.clone()).collect();
-            for r in &r2.results {
-                if !already.contains(&r.key) {
-                    report.results.push(r.clone());
-                    if r.written {
-                        report.wrote += 1;
-                    }
-                    if r.verified {
-                        report.verified += 1;
-                    }
-                }
-            }
-            report.failed += r2
-                .results
-                .iter()
-                .filter(|r| r.error.is_some() && !already.contains(&r.key))
-                .count();
-            report.unchanged += plan2
-                .ops
-                .iter()
-                .filter(|o| {
-                    matches!(o.status, OpStatus::Unchanged) && pass1_locked.contains(&o.key)
-                })
-                .count();
-            report.locked = r2.locked; // fresh truth per key
-            report.ok = report.ok && r2.ok;
-            if r2.active.is_some() {
-                report.active = r2.active;
-            }
-        }
-    }
-
-    // A wake/touch boost raises MIUI's effective min above a profile cap for
-    // ~1–3 s. The cap is planned Locked (it cannot read back during the
-    // boost); retry once after the boost decays so the profile is not left
-    // without its cap until the 30 min watchdog.
-    let floor_locked = report
-        .locked
-        .iter()
-        .any(|l| l.reason.contains("below live floor"));
-    let retry_ms = floor_retry_ms();
-    if floor_locked && retry_ms > 0 {
-        std::thread::sleep(std::time::Duration::from_millis(retry_ms));
-        let p3 = probe::probe();
-        let plan3 = build_plan_opt(eff, &p3, reconcile);
-        if plan3.ok {
-            let r3 = apply_plan(store, &plan3, &p3)?;
-            if r3.ok {
-                return Ok(r3);
-            }
-        }
-    }
-    Ok(report)
-}
-
-fn floor_retry_ms() -> u64 {
-    std::env::var("SURYAPROFILER_FLOOR_RETRY_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(3_500)
 }
 
 #[cfg(test)]

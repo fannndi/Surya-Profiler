@@ -28,9 +28,11 @@ class AutomationReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        // Only accept targeted broadcasts (explicit component), so an app
-        // cannot fire these actions implicitly. Documented callers (adb,
-        // Tasker, MacroDroid) all use an explicit component (-n / component).
+        // Only accept targeted broadcasts (explicit component). This stops
+        // implicit action collisions, but any installed app can still send
+        // an explicit broadcast to this exported receiver; the documented
+        // adb/Tasker/MacroDroid callers need that. It can only change the
+        // base profile (never a node) and the daemon validates the id.
         if (intent.component?.packageName != context.packageName) {
             Log.w(TAG, "automation: rejected non-targeted broadcast from ${intent.`package` ?: "?"}")
             return

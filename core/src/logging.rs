@@ -58,11 +58,11 @@ pub fn level_from_env() -> Level {
 }
 
 /// Apply a config-provided level override (`log_level` in config.json).
-/// Invalid/absent values leave the current level untouched.
+/// An absent/invalid value falls back to the env/default, so deleting
+/// `log_level` does not leave a previous `debug` setting stuck.
 pub fn set_level_str(s: Option<&str>) {
-    if let Some(level) = s.and_then(parse_level) {
-        set_level(level);
-    }
+    let level = s.and_then(parse_level).unwrap_or_else(level_from_env);
+    set_level(level);
 }
 
 /// Ring capacity: ~a minute of decision chatter, plenty for a diag reply.
@@ -82,14 +82,30 @@ struct Logger {
     level: AtomicU8,
     ring: Mutex<VecDeque<String>>,
     sink: Mutex<Option<Sink>>,
+    /// Stderr mirror with a bounded queue. The daemon must never block on a
+    /// stderr pipe whose app-side reader was frozen by MIUI.
+    stderr_tx: Option<std::sync::mpsc::SyncSender<String>>,
 }
 
 impl Logger {
     fn new() -> Self {
+        let (stderr_tx, stderr_rx) = std::sync::mpsc::sync_channel::<String>(512);
+        let stderr_thread =
+            std::thread::Builder::new()
+                .name("stderr-log".into())
+                .spawn(move || {
+                    let mut out = std::io::stderr();
+                    while let Ok(line) = stderr_rx.recv() {
+                        if writeln!(out, "{line}").is_err() {
+                            break;
+                        }
+                    }
+                });
         Logger {
             level: AtomicU8::new(level_from_env() as u8),
             ring: Mutex::new(VecDeque::with_capacity(RING_LINES)),
             sink: Mutex::new(None),
+            stderr_tx: stderr_thread.is_ok().then_some(stderr_tx),
         }
     }
 
@@ -100,9 +116,13 @@ impl Logger {
                 ring.pop_front();
             }
         }
-        // stderr mirror: the app relays these lines to logcat. A dead
-        // reader (app death) turns this into EPIPE — ignore, never panic.
-        let _ = writeln!(std::io::stderr(), "{line}");
+        // stderr mirror: the app relays these lines to logcat. A bounded
+        // queue + writer thread means a dead/frozen reader can never block
+        // the decision loop; overflow drops a mirror line (the ring and file
+        // still have it).
+        if let Some(tx) = &self.stderr_tx {
+            let _ = tx.try_send(line.clone());
+        }
         if let Ok(mut slot) = self.sink.lock() {
             if let Some(sink) = slot.as_mut() {
                 if sink.file.is_none() {

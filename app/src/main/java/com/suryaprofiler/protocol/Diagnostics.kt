@@ -58,6 +58,11 @@ data class EnvSnapshot(
     /** Effective policy max frequencies after thermal/perf clamping (MHz). */
     val littleMaxMhz: Int? = null,
     val bigMaxMhz: Int? = null,
+    /** Live `scaling_min_freq` (the camera-facing key for a stuck floor). */
+    val littleMinMhz: Int? = null,
+    val bigMinMhz: Int? = null,
+    val littleGovernor: String? = null,
+    val bigGovernor: String? = null,
 )
 
 /** Auto-revive (watchdog) totals from the last `stats` reply. */
@@ -101,6 +106,7 @@ data class DiagInfo(
     val watcherFg: Boolean,
     val saverHeld: Boolean,
     val inputSuspendHeld: Boolean,
+    val devOptionsHeld: Boolean = false,
     val thermalHeld: Boolean,
     val thermalSavedSconfig: Int?,
     val thermalProfile: String?,
@@ -114,6 +120,8 @@ data class DiagInfo(
     val downscaleApps: Int = 0,
     val displayHeld: Boolean = false,
     val displayPreset: String? = null,
+    val animationHeld: Boolean = false,
+    val animationPreset: String? = null,
     val configEnabled: Boolean,
     val configDynamic: Boolean,
     val baseProfile: String,
@@ -171,6 +179,10 @@ object DiagnosticsParse {
             cpu7CoolingMax = e.intOrNull("cpu7_cooling_max"),
             littleMaxMhz = e.intOrNull("little_max_mhz"),
             bigMaxMhz = e.intOrNull("big_max_mhz"),
+            littleMinMhz = e.intOrNull("little_min_mhz"),
+            bigMinMhz = e.intOrNull("big_min_mhz"),
+            littleGovernor = e.strOrNull("little_governor"),
+            bigGovernor = e.strOrNull("big_governor"),
         )
     }
 
@@ -213,6 +225,7 @@ object DiagnosticsParse {
             watcherFg = w.optBoolean("fg"),
             saverHeld = h.optBoolean("saver_held"),
             inputSuspendHeld = h.optBoolean("input_suspend_held"),
+            devOptionsHeld = h.optBoolean("dev_options_held"),
             thermalHeld = h.optBoolean("thermal_held"),
             thermalSavedSconfig = h.intOrNull("thermal_saved_sconfig"),
             thermalProfile = h.strOrNull("thermal_profile"),
@@ -224,6 +237,8 @@ object DiagnosticsParse {
             downscaleApps = h.optInt("downscale_apps"),
             displayHeld = h.optBoolean("display_held"),
             displayPreset = h.strOrNull("display_preset"),
+            animationHeld = h.optBoolean("animation_held"),
+            animationPreset = h.strOrNull("animation_preset"),
             statsLen = d.optInt("stats_len"),
             configEnabled = cfg.optBoolean("enabled"),
             configDynamic = cfg.optBoolean("dynamic"),

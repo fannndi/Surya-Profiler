@@ -17,6 +17,8 @@ sealed interface DaemonEvent {
         val wrote: Int,
         val verified: Int,
         val failed: Int,
+        /** First concrete failure from the daemon (null when ok). */
+        val error: String? = null,
         val ms: Long,
         val settleMs: Long,
     ) : DaemonEvent
@@ -28,13 +30,27 @@ sealed interface DaemonEvent {
         val failed: Int,
         val saverOk: Boolean,
         val inputSuspendOk: Boolean,
+        val devOptionsOk: Boolean = true,
         val thermalOk: Boolean,
         val affinityOk: Boolean,
         val downscaleOk: Boolean,
         val displayOk: Boolean,
+        val animationOk: Boolean = true,
     ) : DaemonEvent
 
     data class Env(val env: EnvSnapshot) : DaemonEvent
+
+    data class Wakeups(val snapshot: WakeupsSnapshot) : DaemonEvent
+    data class TopDrain(val snapshot: TopDrainSnapshot) : DaemonEvent
+    data class CpuNow(val snapshot: CpuNowSnapshot) : DaemonEvent
+    data class Battery(val snapshot: BatteryHealthSnapshot) : DaemonEvent
+
+    data class Alert(
+        val kind: String,
+        val title: String,
+        val body: String,
+        val notify: Boolean,
+    ) : DaemonEvent
 
     data class Power(val snapshot: PowerSnapshot) : DaemonEvent
 
@@ -109,6 +125,7 @@ sealed interface DaemonEvent {
                 wrote = json.optInt("wrote"),
                 verified = json.optInt("verified"),
                 failed = json.optInt("failed"),
+                error = json.strOrNull("error"),
                 ms = json.optLong("ms"),
                 settleMs = json.optLong("settle_ms"),
             )
@@ -120,13 +137,27 @@ sealed interface DaemonEvent {
                 failed = json.optInt("failed"),
                 saverOk = json.optBoolean("saver_ok", true),
                 inputSuspendOk = json.optBoolean("input_suspend_ok", true),
+                devOptionsOk = json.optBoolean("dev_options_ok", true),
                 thermalOk = json.optBoolean("thermal_ok", true),
                 affinityOk = json.optBoolean("affinity_ok", true),
                 downscaleOk = json.optBoolean("downscale_ok", true),
                 displayOk = json.optBoolean("display_ok", true),
+                animationOk = json.optBoolean("animation_ok", true),
             )
 
             "env" -> Env(DiagnosticsParse.env(json))
+
+            "wakeups" -> InsightParse.wakeups(json)?.let(::Wakeups) ?: Unknown(json)
+            "top_drain" -> InsightParse.topDrain(json)?.let(::TopDrain) ?: Unknown(json)
+            "cpu_now" -> InsightParse.cpuNow(json)?.let(::CpuNow) ?: Unknown(json)
+            "battery" -> InsightParse.battery(json)?.let(::Battery) ?: Unknown(json)
+
+            "alert" -> Alert(
+                kind = json.optString("kind"),
+                title = json.optString("title"),
+                body = json.optString("body"),
+                notify = json.optBoolean("notify"),
+            )
 
             "power" -> Power(PowerParse.snapshot(json))
 

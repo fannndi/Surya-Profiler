@@ -155,7 +155,14 @@ pub fn files_fix() -> Value {
 }
 
 pub fn cleanup_orphan() -> Result<(), String> {
-    let live = read_i32(&sconfig_path()).unwrap_or(0);
+    let live = read_i32(&sconfig_path());
+    if live.is_none() && (marker_path().exists() || map_contains_owned()) {
+        return Err(
+            "sconfig is unreadable; refusing to remove the takeover (mi_thermald may still use it)"
+                .into(),
+        );
+    }
+    let live = live.unwrap_or(0);
     if !marker_path().exists() && !map_contains_owned() && !is_custom_index(live) {
         return Ok(());
     }

@@ -62,6 +62,15 @@ pub struct State {
     pub updated: u64,
     #[serde(default)]
     pub last_mode: String,
+    /// Last value the engine itself wrote and verified, per key.
+    ///
+    /// Frequency caps/floors accept a stricter live value as an external
+    /// (thermal/QoS) winner. Without this map the engine cannot tell apart
+    /// "thermal lowered our cap" from "an earlier profile lowered our cap",
+    /// so a profile switch could never raise the cap it just wrote. The map
+    /// is persisted with the state so a daemon restart keeps that knowledge.
+    #[serde(default)]
+    pub written: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

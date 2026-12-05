@@ -15,9 +15,12 @@ mod platform_compat;
 mod ratios;
 mod state;
 
-pub(crate) use state::{release, sync, DownscaleState};
+pub(crate) use state::{release, sync_with, DownscaleState};
 
-/// Sync from the daemon bridge context.
-pub(crate) fn sync_ctx(st: &mut DownscaleState, ctx: &SyncCtx) -> bool {
-    sync(st, &ctx.app_downscale, ctx.last_real.as_deref())
+/// Sync with a write-ahead persistence callback.
+pub(crate) fn sync_ctx_with<F>(st: &mut DownscaleState, ctx: &SyncCtx, persist: F) -> bool
+where
+    F: FnMut(&DownscaleState) -> Result<(), String>,
+{
+    sync_with(st, &ctx.app_downscale, ctx.last_real.as_deref(), persist)
 }

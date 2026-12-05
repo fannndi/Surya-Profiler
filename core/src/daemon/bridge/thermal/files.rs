@@ -12,6 +12,9 @@
 
 use super::*;
 
+mod fix;
+pub(crate) use fix::fix_at;
+
 /// The one thermal base dir, honouring MIUI's path override props.
 ///
 /// REA-confirmed (2026-11-23): `mi_thermald` hardcodes its own base to
@@ -99,6 +102,26 @@ fn classify(path: &Path) -> Value {
     json!({ "name": name, "kind": kind, "size": size, "modified": modified, "detail": hint })
 }
 
+/// Ownership of one file inside `config` for scan/fix decisions. The write
+/// guard (`config_file_allowed`) is intentionally name-based; this predicate
+/// is evidence-based and is what decides whether a foreign ship is removed.
+fn owned_name(config: &Path, name: &str) -> bool {
+    if name == MARKER_NAME {
+        return config.join(MARKER_NAME).exists();
+    }
+    let map_owned = super::map::map_contains_owned_at(&config.join("thermal-map.conf"));
+    if name == "thermal-map.conf" {
+        return map_owned;
+    }
+    if ThermalProfile::all()
+        .iter()
+        .any(|p| p.config_name() == name)
+    {
+        return config.join(MARKER_NAME).exists() || map_owned;
+    }
+    config_file_allowed(name)
+}
+
 fn entries_in(dir: &Path) -> Vec<Value> {
     let mut out = Vec::new();
     if let Ok(rd) = fs::read_dir(dir) {
@@ -129,11 +152,13 @@ pub(crate) fn scan_at(root: &Path) -> Value {
     let config_is_dir = config.is_dir();
     let config_ok = !config_present || config_is_dir;
     let mut entries = entries_in(&config);
-    // Owned files are reported but never flagged foreign.
-    let owned = |name: &str| config_file_allowed(name);
+    // Ownership is evidence-based: a canonical `thermal-map.conf` is ours
+    // only when its content contains our private indices/names. Treating it
+    // as owned by filename alone hides a foreign override from `doctor
+    // --fix-thermal` and blocks both install and release.
     for e in entries.iter_mut() {
         let name = e["name"].as_str().unwrap_or("");
-        e["owned"] = json!(owned(name));
+        e["owned"] = json!(owned_name(&config, name));
     }
     let foreign: Vec<&Value> = entries
         .iter()
@@ -216,81 +241,4 @@ fn scan_modules(root: &Path) -> Vec<Value> {
 /// Owned files (marker, map, our four configs) are never touched.
 pub(crate) fn fix() -> Value {
     fix_at(&default_root())
-}
-
-pub(crate) fn fix_at(root: &Path) -> Value {
-    let config = thermal_base(root).join("config");
-    let on_device = root == Path::new("/");
-    let foreign_before = scan_at(root)["foreign"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
-
-    // A corrupted `/data/vendor/thermal` tree can leave `config` as a file;
-    // create_dir_all then fails forever. Rebuild it like Scene's
-    // `clear_thermal_dir` (chattr -i first, then remove + recreate).
-    let mut config_rebuilt = false;
-    if config.exists() && !config.is_dir() {
-        if on_device {
-            let _ = crate::platform::run(
-                "/system/bin/chattr",
-                &["-R", "-i", &config.display().to_string()],
-                std::time::Duration::from_secs(10),
-            );
-        }
-        let _ = fs::remove_file(&config);
-        config_rebuilt = fs::create_dir_all(&config).is_ok();
-    }
-
-    let chattr_ok = on_device
-        .then(|| {
-            crate::platform::run(
-                "/system/bin/chattr",
-                &["-R", "-i", &config.display().to_string()],
-                std::time::Duration::from_secs(10),
-            )
-        })
-        .flatten()
-        .map(|o| o.success());
-
-    let mut removed = Vec::new();
-    let mut failed = Vec::new();
-    if let Ok(rd) = fs::read_dir(&config) {
-        for e in rd.flatten() {
-            let path = e.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if config_file_allowed(name) {
-                continue; // never remove marker-owned files
-            }
-            match fs::remove_file(&path) {
-                Ok(()) => removed.push(name.to_string()),
-                Err(err) => failed.push(format!("{name}: {err}")),
-            }
-        }
-    }
-
-    let restorecon_ok = on_device
-        .then(|| {
-            crate::platform::run(
-                "/system/bin/restorecon",
-                &["-DFR", &config.display().to_string()],
-                std::time::Duration::from_secs(20),
-            )
-        })
-        .flatten()
-        .map(|o| o.success());
-
-    let after = scan_at(root);
-    json!({
-        "foreign_before": foreign_before.len(),
-        "removed": removed,
-        "failed": failed,
-        "config_rebuilt": config_rebuilt,
-        "chattr_ok": chattr_ok,
-        "restorecon_ok": restorecon_ok,
-        "clean_after": after["clean"],
-        "foreign_after": after["foreign"],
-    })
 }

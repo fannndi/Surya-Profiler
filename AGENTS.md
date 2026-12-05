@@ -27,6 +27,8 @@ Read the R&D evidence before changing the engine/catalog (consolidated
 | `docs/THERMAL.md` | thermal takeover design + REA-confirmed internals |
 | `docs/ROM-HARMONY.md` | node ownership map (shared/forbidden) |
 | `docs/DEVICE-E2E.md` | the device E2E checklist to run per release |
+| `docs/PRIVACY.md` | FLAG_SECURE system mod + per-app developer-options spoof |
+| `docs/BATTERY-INSIGHT.md` | HyperCool clean-room adaptation matrix + battery insight/care design |
 | `docs/EVIDENCE-*.md`, `docs/HISTORY.md`, `docs/OPEN-QUESTIONS.md` | R&D evidence (read-only; do not edit without adding a dated section) |
 | `tools/` | one-off R&D scripts + `perf-hal-runtime-writers.txt` |
 
@@ -53,7 +55,11 @@ the catalog guard.
 2. **Max ≥ floor** — a `scaling_max_freq` below the live `scaling_min_freq`
    is silently clamped by the kernel. The engine plans it as `Locked` and
    retries once after a transient boost decays; do not write a value that can
-   never read back during a persistent floor.
+   never read back during a persistent floor. `state.json` also tracks every
+   verified engine write (`written`): a cap/floor the engine itself set is
+   raised/lowered on a profile switch, while a stricter live thermal/QoS cap
+   still wins. Never remove that distinction: without it, Power Save → Game
+   and sleep → wake silently keep the old cap.
 3. **Single writer** — all writes go through the daemon (or the CLI while the
    service is off). The app never writes sysfs/proc directly.
 4. **Harmony guard** — only Free/Baseline catalog nodes; `guard_path` rejects
@@ -68,11 +74,15 @@ the catalog guard.
    transient: it is a normal unmapped foreground app, so leaving a mapped app
    for the profiler/launcher returns to the universal base. Only SystemUI,
    IMEs and permission dialogs are overlays. A real `last_fg` always wins over
-   `last_real` for config/unlock decisions.
+   `last_real` for config/unlock decisions. `user_present` implies the panel
+   is on; set `screen_on` there so a dropped `ACTION_SCREEN_ON` cannot pin the
+   sleep profile for the rest of the session.
 6. **Multi-window** — `ProcessMonitor` is silent for a real split on this
    build. Use the `dumpsys window` probe (`visible=true
    mode=split-screen-primary|secondary` + `A=<uid>:<pkg>`), on foreground
-   changes and every 5 supervisor ticks (15 s).
+   changes and every 5 supervisor ticks (15 s). Three consecutive probe
+   failures clear a stale `multi_window` (and screen-off clears it) instead
+   of forcing Balance forever; a spawn failure must clear the in-flight flag.
 7. **MIUI saver follow** — only for a Power Save-mapped app in front, visible
    and unlocked, and never in split screen. Capture the user's `low_power`
    value and restore it on release.
@@ -82,7 +92,9 @@ the catalog guard.
 9. **Service OFF = true stock restore** — release holds, write `stock.json`
    back, verify, then stop. A failed/unconfirmed restore keeps the service ON.
    No reboot. The daemon also does this on a clean exit while a profile is
-   active.
+   active. A successful restore can be re-enabled by a fresh `enabled=true`
+   (`restored_complete`), and a corrupt `state.json` must fail closed by
+   scheduling the stock restore.
 10. **Kernel invariants** — keep `ordered_pairs_with` (migrate pairs) and the
    pass-2 re-plan; `core_ctl` big cluster is disabled on this device.
 11. **Asset sync** — `assembleDebug` runs `syncCore`; keep
@@ -100,9 +112,12 @@ the catalog guard.
     `thermal-global-mode` / `persist.sys.thermal.config`); video/game/
     benchmark keep the active custom profile. Keep the stock `MONITOR-BAT`
     charging ladder, and remove the marker-owned files + restore `sconfig` on
-    Service OFF. `temp_state` is an output, never a selector. Screen-on
-    floors (big 1.8432 GHz, little 1.6128 GHz) clamp lower thermal targets;
-    use floor-aware steps.
+    Service OFF. Ownership is evidence-based, never filename-only: a
+    canonical `thermal-map.conf` is ours only when it contains our private
+    entries (or our marker is present), so a foreign override is visible to
+    `doctor --fix-thermal` and release can still finish. `temp_state` is an
+    output, never a selector. Screen-on floors (big 1.8432 GHz, little
+    1.6128 GHz) clamp lower thermal targets; use floor-aware steps.
 14. **Thread placement is process-level, opt-in, and never widens** — the
     only non-sysfs write is `taskset` through `bridge/affinity/` (default
     off). Target only a Game-mapped app's own main process (uid ≥ 10000),
@@ -110,7 +125,10 @@ the catalog guard.
     `RHIThread` → cpu6, only when the mask is a subset of the live
     `Cpus_allowed_list`. Capture the per-tid mask in `affinity.json`, restore
     on leave/screen-off/lock/Service OFF/exit, and yield sticky when the app
-    re-pins a thread. Never touch system processes or widen a mask.
+    re-pins a thread. Restore only when the live mask is still ours, verify
+    the process `starttime` against pid reuse, and retry against the live
+    `Cpus_allowed_list`; a no-op fallback must never report `affinity_ok`.
+    Never touch system processes or widen a mask.
 15. **Render scale and display scale are captured holds** — per-app render
     scale uses the Android 12 `cmd game downscale` shell interface and must
     capture/restore the prior PlatformCompat override; never apply on a
@@ -126,6 +144,31 @@ the catalog guard.
     the R&D `input_suspend` switch remains the only charge write (rule 8).
     Per-app attribution is screen-on + unlocked only. Do not turn this into a
     charge limit/guard feature.
+17. **Insight is read-only and on demand** — wakeup counters, `dumpsys
+    batterystats`, `/proc` CPU use and `dumpsys battery` are parsed in
+    `engine/insight/` and run from `daemon/insight.rs` on a short-lived thread.
+    Never sample them on a timer, never block the 3 s decision loop, and never
+    write a node. The wakeup "mark" baseline is the only file this writes.
+18. **Battery care holds are opt-in and captured** — the animation scale is a
+    `Settings.Global` hold (`animation.json`); hibernation only closes selected
+    app processes (`am kill`/`force-stop`), skips foreground/protected/charging
+    periods; Wi-Fi keep captures the state at screen-off and only re-enables a
+    Wi-Fi that was on then (a Wi-Fi already off at screen-off stays off). None
+    of these touch charge or thermal nodes. Screen-off/hibernation periods use
+    wall/boot time: `Instant` stops during suspend and would stretch a 10 s
+    grace or a 5 min hibernate across the night.
+19. **Privacy system mod is separate from the profile lifecycle** — the
+    FLAG_SECURE patch is installed by the CLI (`surya-prof privacy`) from the
+    device's own framework jars into `/data`, hash-gated to the pinned build,
+    and applied by a bind-mount boot script (`/data/adb/post-mount.d` and the
+    `post-fs-data.d` fallback). It never writes `/system`, never installs a
+    Magisk/APatch module, and is not released by Service OFF (that needs
+    `privacy unapply`/reboot). The manual `privacy apply` must re-check the
+    pinned build, live stock hash, patched hash and `chcon` before touching
+    zygote; the UI must refuse Apply/Reboot on an unsupported build. The
+    developer-options spoof is a daemon bridge hold for selected packages
+    only; `adb_enabled=0` drops adb by design. A failed `settings get` is not
+    an absent key and must never be restored as a fabricated `0`.
 
 ## File map (keep current)
 
@@ -136,7 +179,7 @@ the catalog guard.
 | `src/lib.rs` | module index + `DEFAULT_PROFILES_JSON` |
 | `src/logging.rs` | levelled logger: ring buffer + rotating file + stderr mirror |
 | `src/main.rs` | binary entry (delegates to `cli.rs`) |
-| `src/cli.rs` + `src/cli/commands.rs` | CLI: probe/profiles/plan/apply/restore/clean/verify/status/serve/doctor/thermal-clean/catalog |
+| `src/cli.rs` + `src/cli/commands.rs` | CLI: probe/profiles/plan/apply/restore/clean/verify/status/serve/doctor/thermal-clean/catalog/insight |
 | `profiles.json` | 3 user profiles + hidden sleep |
 | `src/engine/catalog/mod.rs` | tiers, kinds, lookup, `guard_path` |
 | `src/engine/catalog/entries/` | parameter registry split by cpu/gpu-io/kernel/misc |
@@ -153,10 +196,18 @@ the catalog guard.
 | `src/engine/apply/` | apply/restore/verify + atomic store |
 | `src/daemon/` | arbiter, worker, watchers, bridge, settings, env, stats, power |
 | `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history |
+| `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / battery-health parsers |
+| `src/daemon/insight.rs` | on-demand insight jobs + wakeup mark baseline |
+| `src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
+| `src/daemon/hibernate.rs` | opt-in background-app hibernation |
+| `src/daemon/bridge/wifi.rs` | opt-in screen-off Wi-Fi keeper |
+| `src/daemon/bridge/animation.rs` | captured animation-scale hold |
 | `src/daemon/observer/` | read-only scenario observer (classify, media/window/floor probes, tests) |
 | `src/daemon/publisher.rs` / `instance.rs` | stdout JSON-lines writer / PID single-writer guard |
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection) |
+| `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
+| `src/daemon/bridge/holds/dev_options.rs` | per-app developer-options/adb hold state |
 | `src/daemon/commands.rs` | command dispatch + foreground/peek plumbing |
 | `src/daemon/evaluate.rs` | decision point + 3 s supervisor |
 | `src/daemon/worker.rs` | coalescing apply worker |
@@ -175,6 +226,7 @@ the catalog guard.
 | `MainActivity.kt` | single ComponentActivity Compose host |
 | `core/RootBridge.kt` | `su` exec + asset deploy |
 | `core/FtClient.kt` / `Tuner.kt` | CLI client for service-off/restore paths |
+| `core/PrivacyClient.kt` | privacy status/install/remove/apply client + reboot |
 | `protocol/` | ProfileId, commands, typed events, diagnostics + power parsers |
 | `config/` | AppConfig + pure ConfigCodec |
 | `dynamic/DynamicProfileService.kt` | FGS lifecycle + Android signals + restore-on-stop |
@@ -184,6 +236,7 @@ the catalog guard.
 | `dynamic/DaemonNotifications.kt` | channel + notification builder |
 | `dynamic/AutomationReceiver.kt` | `SET_PROFILE` only |
 | `ui/` | Home, Apps, Power, Settings, Diagnostics, cards/dialogs, theme |
+| `ui/PrivacyCard.kt` / `PrivacyAppsDialog.kt` / `PrivacyActions.kt` | system-mod card, app picker, privacy actions |
 
 ## Build
 
@@ -256,6 +309,10 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_POWER_SAMPLE_OFF_MS` | 30000 ms power sampler cadence while screen-off |
 | `SURYAPROFILER_POWER_BUCKET_MS` | 60000 ms power history bucket width |
 | `SURYAPROFILER_POWER_RETAIN_MS` | 7 days power history retention |
+| `SURYAPROFILER_CPUNOW_MS` | 2000 ms `/proc` CPU sample window (100–10000) |
+| `SURYAPROFILER_AM_BIN` | `/system/bin/am` (hibernate kill/stop) |
+| `SURYAPROFILER_SVC_BIN` / `SURYAPROFILER_CMD_BIN` | `/system/bin/svc` / `/system/bin/cmd` (Wi-Fi keep) |
+| `SURYAPROFILER_PACKAGES_LIST` | `/data/system/packages.list` (render-scale user-app uid guard) |
 
 ## Device E2E status
 
@@ -293,7 +350,13 @@ Phase 0 (same date) verified startup foreground recovery, stale-peek
 rejection, the OS single-writer lock, legacy history healing (70 rows → 67
 minutes), Power reconnect after SIGKILL, crash-hold recovery, camera yield,
 and preservation of MIUI `sconfig=12` through a 19/19 Service OFF restore.
-Evidence: `docs/HISTORY.md`.
+
+0.12.0 (2026-11-27) verified the privacy system mod: on-device DEX patch of
+`services.jar` + `miui-services.jar`, full-reboot bind mount, stock-vs-active
+`FLAG_SECURE` screencap (stock failed, active captured the test activity),
+soft apply/unapply via `nsenter` + `ctl.restart zygote`, disable/restore
+flows, and the per-app developer-options spoof (adb dropped on engage,
+restored on leave). Evidence: `docs/PRIVACY.md`, `docs/HISTORY.md`.
 
 ## Known open items
 
@@ -331,3 +394,18 @@ Evidence: `docs/HISTORY.md`.
   `UnityGfx*`/`RenderThread`/`RHIThread` → cpu6, captured affinity in
   `affinity.json`, reconciled at startup. It is not per-app configurable yet
   and must stay within the active cpuset (never widen a mask).
+- Privacy mod is window-level only: `SurfaceView.setSecure()`/DRM surfaces
+  are not patched. The bind mount is volatile; the boot script re-applies it.
+  A ROM update invalidates the pinned hashes and the mod stays stock until
+  reinstalled. `privacy remove` keeps the manifest/patched copies while the
+  live mount is active; a later `install` reuses/overwrites them.
+- Hiding developer options can drop adb while a selected app is in front
+  (`adb_enabled=0`). This is intentional; the real value is restored on
+  leave. Start-up checks in `Application.onCreate` may race the
+  `am_proc_start` pre-arm.
+- Battery insight + battery care (0.13 candidate) is **host-verified only**
+  (329 unit, 26 E2E, 64 Kotlin). Device E2E still needs the MIUI
+  `dumpsys batterystats` shape, alert notifications, hibernation foreground
+  detection and Wi-Fi keep. Design/matrix: `docs/BATTERY-INSIGHT.md`;
+  checklist: `docs/DEVICE-E2E.md`. The daemon never samples insight on a
+  timer; `wakeups-mark.json` is the only file insight writes.

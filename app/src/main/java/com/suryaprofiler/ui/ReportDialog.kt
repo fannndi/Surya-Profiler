@@ -50,6 +50,14 @@ internal fun ReportDialog(report: ApplyReport, onDismiss: () -> Unit) {
                     )
                 }
                 report.results.forEach { r -> ResultLine(r) }
+                report.errors.forEach { e ->
+                    Text(
+                        "ERROR $e",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 report.locked.forEach { l ->
                     Text(
                         "LOCKED ${l.key}\n    ${l.reason}",
@@ -69,7 +77,8 @@ internal fun ReportDialog(report: ApplyReport, onDismiss: () -> Unit) {
                         },
                         style = MaterialTheme.typography.bodySmall,
                     )
-                } else if (report.wrote == 0 &&
+                } else if (report.ok &&
+                    report.wrote == 0 &&
                     report.failed == 0 &&
                     report.locked.isEmpty() &&
                     report.results.isEmpty()

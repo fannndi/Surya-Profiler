@@ -68,6 +68,11 @@ internal fun DaemonCard(diag: DiagInfo?) {
                 " · R&D input suspend ${if (diag.inputSuspendHeld) "ON" else "—"}",
         )
         KV(
+            "Privacy holds",
+            "dev options ${if (diag.devOptionsHeld) "held" else "—"}" +
+                " · animation ${if (diag.animationHeld) diag.animationPreset ?: "held" else "—"}",
+        )
+        KV(
             "Thread placement",
             if (diag.affinityHeld) {
                 "${diag.affinityThreads} thread(s) · ${diag.affinityApp ?: "?"}"
@@ -118,6 +123,11 @@ internal fun EnvCard(env: EnvSnapshot?) {
         KV("Battery I/V", fmtCurrent(env.batteryCurrentUa, env.batteryVoltageUv))
         KV("Battery health", fmtBatteryHealth(env))
         KV("CPU L/B MHz", fmtPairMhz(env.littleFreqMhz, env.bigFreqMhz))
+        KV(
+            "CPU floor",
+            fmtPairMhz(env.littleMinMhz, env.bigMinMhz) +
+                " · " + (env.littleGovernor ?: "?") + "/" + (env.bigGovernor ?: "?"),
+        )
         KV("GPU MHz", env.gpuFreqMhz?.let { "$it" } ?: "—")
         KV("Storage written", env.storageWrittenKb?.let { String.format(Locale.US, "%.1f GB", it / 1_000_000.0) } ?: "—")
         KV("GPU busy", env.gpuBusyPct?.let { "$it%" } ?: "—")

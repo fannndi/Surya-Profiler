@@ -55,11 +55,25 @@ pub fn is_encrypted(bytes: &[u8]) -> bool {
 /// fails and would silently fall back to the hardcoded stock map. This keeps
 /// the read path tolerant without ever *writing* plaintext.
 pub fn decrypt_or_plain(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    let looks_thermal = |data: &[u8]| {
+        let text = String::from_utf8_lossy(data);
+        text.trim_start().starts_with('[') || text.lines().any(|l| l.contains(":thermal"))
+    };
     match decrypt(bytes) {
-        Ok(plain) => Ok(plain),
+        // A block-aligned *plaintext* file can decrypt by chance to bytes
+        // with valid PKCS#7 padding. Require the decrypted text to look like
+        // a thermal config before trusting it; otherwise fall through to the
+        // plaintext branch instead of returning garbage.
+        Ok(plain) if looks_thermal(&plain) => Ok(plain),
+        Ok(_) => {
+            if looks_thermal(bytes) {
+                Ok(bytes.to_vec())
+            } else {
+                Err("decrypted bytes are not a thermal config".into())
+            }
+        }
         Err(e) => {
-            let text = String::from_utf8_lossy(bytes);
-            if text.trim_start().starts_with('[') && text.lines().any(|l| l.contains(":thermal")) {
+            if looks_thermal(bytes) {
                 Ok(bytes.to_vec())
             } else {
                 Err(e)

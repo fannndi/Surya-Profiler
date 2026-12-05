@@ -1,23 +1,52 @@
 //! Foreground/peek plumbing (inherent impl for `Runtime`).
 
 use super::*;
+use std::time::{Duration, Instant};
 
 impl Runtime {
+    /// `am_proc_start`: pre-arm the developer-options spoof before the app's
+    /// first activity resumes. The actual profile decision still waits for
+    /// the `wm_resume_activity` event/debounce.
+    pub(crate) fn on_proc_start(&mut self, pkg: String) {
+        let cfg = self.config.get();
+        if !cfg.enabled
+            || !cfg.dynamic
+            || !cfg.hide_dev_options
+            || !cfg.dev_hide_apps.contains(&pkg)
+            || !self.screen_on
+            || self.locked
+            || self.multi_window
+        {
+            return;
+        }
+        self.prearm = Some(pkg);
+        self.prearm_at = Some(Instant::now());
+        let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
+    }
+
     /// Foreground package event (the daemon's own watcher).
     pub(crate) fn on_fg(&mut self, pkg: String) {
+        self.resume_completed_restore();
         self.foreground_ready = true;
+        let now = Instant::now();
         if !arbiter::is_transient(Some(&pkg)) {
             self.last_real = Some(pkg.clone());
+            self.last_real_at = Some(now);
+            self.prearm = None;
+            self.prearm_at = None;
         }
         if self.last_fg.as_deref() == Some(pkg.as_str()) {
             return;
         }
         self.last_fg = Some(pkg);
-        self.last_fg_at = Some(Instant::now());
+        self.reclassify();
         self.emit_state(false);
         // A split transition may not produce a foreground event; probe the
-        // authoritative window stack on every real foreground change.
-        self.peek_mw_now();
+        // authoritative window stack on every real foreground change while
+        // the panel is visible. Screen-off clears split state separately.
+        if self.screen_on && !self.locked {
+            self.peek_mw_now();
+        }
         if self.screen_on && !self.locked {
             // Debounce: a rapid burst of foreground events (launcher flashes
             // between two registered apps) coalesces into one smooth switch.
@@ -45,8 +74,8 @@ impl Runtime {
         }
         self.last_seed_seq = seq;
         self.foreground_ready = true;
-        if self.last_fg_at.is_some_and(|live| started < live) {
-            self.log("seed: stale peek ignored (a live event arrived)");
+        if self.last_real_at.is_some_and(|live| started < live) {
+            self.log("seed: stale peek ignored (a real live event arrived)");
             return;
         }
         // A real peeked app (including Surya Profiler) is authoritative;
@@ -74,8 +103,23 @@ impl Runtime {
         started: Instant,
         scene: Option<observer::Observation>,
     ) {
-        if self.last_fg_at.is_some_and(|live| started < live) {
-            self.log("mw: stale split probe ignored (a live event arrived)");
+        self.mw_failures = 0;
+        if !self.screen_on {
+            // A probe can finish after the screen went off; the snapshot is
+            // not a visible split. Keep the scene (sleep classification) but
+            // never resurrect force-Balance from it.
+            if let Some(scene) = scene {
+                self.update_scene(scene);
+            }
+            if self.multi_window || self.second_window.is_some() {
+                self.multi_window = false;
+                self.second_window = None;
+                self.emit_state(false);
+            }
+            return;
+        }
+        if self.last_real_at.is_some_and(|live| started < live) {
+            self.log("mw: stale split probe ignored (a real live event arrived)");
             return;
         }
         if let Some(scene) = scene {
@@ -96,6 +140,20 @@ impl Runtime {
         // The scene label also depends on split state; the observation may
         // not have changed while the layout did.
         self.reclassify();
+    }
+
+    /// A failed split probe. Three consecutive failures are enough to clear
+    /// a stale `multi_window`; otherwise a persistent `dumpsys` failure would
+    /// force Balance (and disable saver/dev-options/affinity) forever.
+    pub(crate) fn on_mw_failed(&mut self) {
+        self.mw_failures = self.mw_failures.saturating_add(1);
+        if self.mw_failures >= 3 && self.multi_window {
+            self.multi_window = false;
+            self.second_window = None;
+            self.log("bridge: split probe failed 3×; clearing stale multi-window");
+            self.emit_state(false);
+            self.evaluate("multiwindow", None);
+        }
     }
 
     /// Stores a fresh observation and re-runs the (pure) classification.
@@ -156,12 +214,14 @@ impl Runtime {
         let tx = self.tx.clone();
         let flag = self.mw_probe.clone();
         let enrich = self.screen_on && !self.locked;
-        let _ = std::thread::Builder::new()
+        let tx_failed = self.tx.clone();
+        let spawn = std::thread::Builder::new()
             .name("mw-probe".into())
             .spawn(move || {
                 let started = Instant::now();
                 let Some(text) = watcher::peek_window() else {
                     flag.store(false, Ordering::Release);
+                    let _ = tx.send(Msg::MwProbeFailed);
                     return;
                 };
                 let scene = enrich.then(|| {
@@ -185,6 +245,10 @@ impl Runtime {
                 };
                 let _ = tx.send(msg);
             });
+        if spawn.is_err() {
+            self.mw_probe.store(false, Ordering::Release);
+            let _ = tx_failed.send(Msg::MwProbeFailed);
+        }
     }
 
     /// One-shot foreground peek on a short thread (never blocks the loop).

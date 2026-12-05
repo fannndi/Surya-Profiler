@@ -34,6 +34,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,6 +59,9 @@ fun AppsProfileScreen(vm: DynamicProfileViewModel, onBack: () -> Unit) {
     val appDownscale by vm.appDownscale.collectAsStateWithLifecycle()
     var pickerFor by remember { mutableStateOf<AppEntry?>(null) }
     var filter by remember { mutableStateOf(AppFilter.ALL) }
+    // The ViewModel is Activity-scoped; reload whenever the screen is
+    // re-entered so a newly installed/uninstalled app is reflected.
+    LaunchedEffect(Unit) { vm.refreshApps() }
 
     Scaffold(
         topBar = {

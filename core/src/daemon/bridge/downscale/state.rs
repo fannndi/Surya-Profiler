@@ -11,6 +11,10 @@ use crate::logging::{self, Level};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+mod release;
+pub(crate) use release::release;
+use release::restore_one;
+
 /// One package we downscaled, including the value to restore.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct AppliedApp {
@@ -27,6 +31,10 @@ pub(crate) struct DownscaleState {
     pub apps: BTreeMap<String, AppliedApp>,
     #[serde(skip)]
     supported: Option<bool>,
+    /// Retry a failed capability probe instead of disabling render scale for
+    /// the whole daemon lifetime.
+    #[serde(skip)]
+    supported_retry_at: Option<std::time::Instant>,
     #[serde(skip)]
     last_checked: Option<String>,
 }
@@ -39,14 +47,37 @@ impl DownscaleState {
 
 /// Reconciles the desired map against the live holds.
 /// Returns true when the persisted state changed.
-pub(crate) fn sync(
+/// The prior
+/// override is persisted before `cmd game downscale` so a crash or a
+/// read-back failure cannot make us capture our own ratio as the user's
+/// original.
+pub(crate) fn sync_with<F>(
     st: &mut DownscaleState,
     desired: &BTreeMap<String, String>,
     foreground: Option<&str>,
-) -> bool {
+    mut persist: F,
+) -> bool
+where
+    F: FnMut(&DownscaleState) -> Result<(), String>,
+{
     let host = Host::detect();
-    let supported = *st.supported.get_or_insert_with(|| host.supported());
-    if !supported {
+    let probe_due = match st.supported {
+        Some(true) => false,
+        Some(false) => st
+            .supported_retry_at
+            .is_none_or(|at| std::time::Instant::now() >= at),
+        None => true,
+    };
+    if probe_due {
+        let supported = host.supported();
+        st.supported = Some(supported);
+        st.supported_retry_at = if supported {
+            None
+        } else {
+            Some(std::time::Instant::now() + std::time::Duration::from_secs(60))
+        };
+    }
+    if st.supported != Some(true) {
         if st.active() {
             warn("cmd game downscale is unavailable; keeping existing holds".into());
         }
@@ -54,9 +85,22 @@ pub(crate) fn sync(
     }
 
     let mut wanted = BTreeMap::new();
+    // A crafted/legacy config must not downscale a system package. The list
+    // is only read once per sync; an unreadable list keeps the name-only
+    // guard (host/simulation, early boot).
+    let user_apps = host.user_apps();
     for (pkg, raw) in desired {
         if !allowed_pkg(pkg) {
             warn(format!("{pkg}: protected package; render scale ignored"));
+            continue;
+        }
+        if user_apps
+            .as_ref()
+            .is_some_and(|apps| !apps.contains(pkg.as_str()))
+        {
+            warn(format!(
+                "{pkg}: not an installed user app; render scale ignored"
+            ));
             continue;
         }
         match ratios::canonical(raw) {
@@ -136,6 +180,19 @@ pub(crate) fn sync(
             ));
             continue;
         };
+        // Write-ahead: record the prior before touching the compat state.
+        st.apps.insert(
+            pkg.clone(),
+            AppliedApp {
+                applied: ratio.clone(),
+                prior: prior.clone(),
+            },
+        );
+        if let Err(e) = persist(st) {
+            warn(format!("{pkg}: prior capture persist failed: {e}"));
+            st.apps.remove(pkg);
+            continue;
+        }
         match host.apply(pkg, ratio) {
             Ok(()) => {
                 info(format!(
@@ -143,16 +200,24 @@ pub(crate) fn sync(
                     ratios::label(ratio),
                     platform_compat::prior_label(&prior)
                 ));
-                st.apps.insert(
-                    pkg.clone(),
-                    AppliedApp {
-                        applied: ratio.clone(),
-                        prior,
-                    },
-                );
                 changed = true;
             }
-            Err(e) => warn(format!("{pkg}: downscale apply failed: {e}")),
+            Err(e) => {
+                // The command can fail after the platform already applied
+                // the change (read-back timeout). Re-read; keep the record
+                // only when the live value really is our ratio.
+                let live = host.current(pkg);
+                if live == Some(Some(ratio.clone())) {
+                    warn(format!(
+                        "{pkg}: downscale applied but read-back reported {e}; keeping prior"
+                    ));
+                    changed = true;
+                } else {
+                    warn(format!("{pkg}: downscale apply failed: {e}"));
+                    st.apps.remove(pkg);
+                    let _ = persist(st);
+                }
+            }
         }
     }
 
@@ -162,62 +227,12 @@ pub(crate) fn sync(
     changed
 }
 
-/// Restores every held package; a failed restore keeps the record for retry.
-pub(crate) fn release(st: &mut DownscaleState) -> Result<bool, String> {
-    if st.apps.is_empty() {
-        return Ok(false);
-    }
-    let host = Host::detect();
-    let mut keep = BTreeMap::new();
-    let mut first_err = None;
-    let mut changed = false;
-    for (pkg, rec) in std::mem::take(&mut st.apps) {
-        if restore_one(&host, &pkg, Some(rec.clone())) {
-            changed = true;
-        } else {
-            if first_err.is_none() {
-                first_err = Some(format!("could not restore {pkg}"));
-            }
-            keep.insert(pkg, rec);
-        }
-    }
-    st.apps = keep;
-    st.last_checked = None;
-    match first_err {
-        Some(e) => Err(e),
-        None => Ok(changed),
-    }
-}
-
 /// Never touch SystemUI/launcher/self; the compat change can restart them.
 fn allowed_pkg(pkg: &str) -> bool {
     !matches!(
         pkg,
         "android" | "com.android.systemui" | "com.miui.home" | "com.suryaprofiler"
     )
-}
-
-fn restore_one(host: &Host, pkg: &str, rec: Option<AppliedApp>) -> bool {
-    let Some(rec) = rec else {
-        return true;
-    };
-    let result = match rec.prior.as_deref() {
-        Some(prior) => host.apply(pkg, prior),
-        None => host.disable(pkg),
-    };
-    match result {
-        Ok(()) => {
-            info(format!(
-                "{pkg}: downscale restored to {}",
-                platform_compat::prior_label(&rec.prior)
-            ));
-            true
-        }
-        Err(e) => {
-            warn(format!("{pkg}: downscale restore failed: {e}"));
-            false
-        }
-    }
 }
 
 fn info(msg: String) {

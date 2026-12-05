@@ -22,7 +22,9 @@ import com.suryaprofiler.R
 internal object DaemonNotifications {
 
     const val CHANNEL_ID = "automation"
+    const val ALERT_CHANNEL_ID = "alerts"
     const val NOTIF_ID = 41
+    const val ALERT_NOTIF_ID = 42
 
     fun createChannels(service: Service) {
         val nm = service.getSystemService(NotificationManager::class.java)
@@ -37,6 +39,35 @@ internal object DaemonNotifications {
             setSound(null, null)
         }
         nm.createNotificationChannel(ch)
+        val alerts = NotificationChannel(
+            ALERT_CHANNEL_ID,
+            "Battery alerts",
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = "Battery temperature and screen-off drain warnings"
+            setShowBadge(true)
+        }
+        nm.createNotificationChannel(alerts)
+    }
+
+    /** Posts one threshold alert; the daemon decides when it is due. */
+    fun postAlert(context: android.content.Context, title: String, body: String) {
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val openPi = PendingIntent.getActivity(
+            context, 2,
+            Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val n = NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_app)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(openPi)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        runCatching { nm.notify(ALERT_NOTIF_ID, n) }
     }
 
     fun buildServiceNotification(service: Service, status: String): Notification {

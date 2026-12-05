@@ -13,6 +13,8 @@ use std::time::Duration;
 pub(crate) struct Host {
     pub cmd: PathBuf,
     pub dumpsys: PathBuf,
+    /// `/data/system/packages.list` (package uid directory). Read-only.
+    pub packages: PathBuf,
 }
 
 impl Host {
@@ -20,7 +22,27 @@ impl Host {
         Host {
             cmd: env_bin("SURYAPROFILER_CMD_BIN", "/system/bin/cmd"),
             dumpsys: env_bin("SURYAPROFILER_DUMPSYS_BIN", "/system/bin/dumpsys"),
+            packages: env_bin("SURYAPROFILER_PACKAGES_LIST", "/data/system/packages.list"),
         }
+    }
+
+    /// Installed user apps (uid >= 10000) from the package list.
+    /// `None` when the list is unreadable (host/simulation or early boot):
+    /// the caller keeps its existing allowlist instead of blocking.
+    pub(crate) fn user_apps(&self) -> Option<std::collections::BTreeSet<String>> {
+        let text = std::fs::read_to_string(&self.packages).ok()?;
+        let mut apps = std::collections::BTreeSet::new();
+        for line in text.lines() {
+            let mut fields = line.split_whitespace();
+            let Some(pkg) = fields.next() else { continue };
+            let Some(uid) = fields.next().and_then(|u| u.parse::<u32>().ok()) else {
+                continue;
+            };
+            if uid >= 10_000 {
+                apps.insert(pkg.to_owned());
+            }
+        }
+        Some(apps)
     }
 
     /// Feature probe: the MIUI `game` service must advertise `downscale`.
@@ -198,5 +220,34 @@ ChangeId(176926753; name=DOWNSCALE_80; rawOverrides={com.x=true})
 ChangeId(168419799; name=DOWNSCALED; packageOverrides={com.x=true}; rawOverrides={com.x=false})
 ";
         assert_eq!(parse_state(dump, "com.x"), Some(None));
+    }
+
+    #[test]
+    fn user_apps_are_uid_gated() {
+        let path =
+            std::env::temp_dir().join(format!("surya-packages-{}-downscale", std::process::id()));
+        std::fs::write(
+            &path,
+            "com.game 10123 0 /data/user/0/com.game\n\
+             com.android.systemui 1000 0 /system\n\
+             malformed-line\n",
+        )
+        .unwrap();
+        let host = Host {
+            cmd: PathBuf::new(),
+            dumpsys: PathBuf::new(),
+            packages: path.clone(),
+        };
+        let apps = host.user_apps().expect("readable list");
+        assert!(apps.contains("com.game"));
+        assert!(!apps.contains("com.android.systemui"));
+
+        let missing = Host {
+            cmd: PathBuf::new(),
+            dumpsys: PathBuf::new(),
+            packages: path.with_extension("missing"),
+        };
+        assert!(missing.user_apps().is_none());
+        let _ = std::fs::remove_file(path);
     }
 }

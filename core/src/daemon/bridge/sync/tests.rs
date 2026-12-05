@@ -16,9 +16,14 @@ fn ctx(pairs: &[(&str, &str)], fg: Option<&str>) -> SyncCtx {
         profile: None,
         custom_thermal: false,
         rnd_input_suspend: false,
+        wifi_keep: false,
         thread_affinity: false,
         app_downscale: std::collections::BTreeMap::new(),
         display_scale: "off".into(),
+        animation_scale: "off".into(),
+        hide_dev_options: false,
+        dev_hide_apps: Default::default(),
+        prearm: None,
     }
 }
 
@@ -40,6 +45,31 @@ fn saver_gate_requires_visible_unlocked_screen() {
     let mut c = ctx(&[("com.p", "powersave")], Some("com.p"));
     c.locked = true;
     assert!(!saver_want(&c));
+}
+
+#[test]
+fn dev_options_gate_is_per_app_and_unlocked() {
+    let mut c = ctx(&[], Some("com.bank"));
+    c.hide_dev_options = true;
+    c.dev_hide_apps = ["com.bank".to_string()].into_iter().collect();
+    assert!(devopt_want(&c));
+    c.dev_hide_apps.clear();
+    assert!(!devopt_want(&c));
+    c.dev_hide_apps = ["com.other".to_string()].into_iter().collect();
+    assert!(!devopt_want(&c));
+    c.prearm = Some("com.other".into());
+    assert!(devopt_want(&c), "am_proc_start pre-arm");
+    c.screen_on = false;
+    assert!(!devopt_want(&c));
+    c.screen_on = true;
+    c.locked = true;
+    assert!(!devopt_want(&c));
+    c.locked = false;
+    c.multi_window = true;
+    assert!(!devopt_want(&c));
+    c.multi_window = false;
+    c.hide_dev_options = false;
+    assert!(!devopt_want(&c));
 }
 
 #[test]

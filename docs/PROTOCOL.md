@@ -6,8 +6,10 @@
 - Closing stdin is the shutdown signal. The daemon releases all holds and
   writes the stock snapshot back before exiting.
 
-Protocol version: **3** (`hello.version`); `bypass_*` was renamed to
-`input_suspend_*` (old `holds.json` files are read through aliases). Kotlin constants:
+Protocol version: **4** (`hello.version`); v3 renamed `bypass_*` to
+`input_suspend_*` (old `holds.json` files are read through aliases). v4 adds
+the read-only `insight` command/events, the `alert` event and
+`animation_ok` in `restored`. Kotlin constants:
 `DaemonCommands.PROTOCOL_VERSION`.
 
 ## Commands
@@ -27,6 +29,7 @@ Protocol version: **3** (`hello.version`); `bypass_*` was renamed to
 | `stats` | — | transition history + watchdog totals |
 | `power` | `watch: bool`, `window_s?: u64` | power snapshot; `watch=true` also starts live `power_live` samples (default window 24 h, clamped 10 min–7 d) |
 | `power_clear` | — | clear power history + all-time peaks, then reply with an empty snapshot |
+| `insight` | `kind: "wakeups"\|"topdrain"\|"cpunow"\|"battery"`, `mark?: bool` | on-demand read-only snapshot; `mark=true` saves the wakeup baseline instead |
 
 `set_base` is rejected while a restore is in progress or the service is
 disabled. `restore` closes the bridge gate immediately.
@@ -37,9 +40,14 @@ disabled. `restore` closes the bridge gate immediately.
 |---|---|---|
 | `hello` | `version`, `pid` | first event after startup |
 | `state` | `state` object (`screen_on`, `locked`, `multi_window`, `second_window`, `foreground`, `active`, `reason`, `src_pkg`) | visible runtime state changed |
-| `applied` | `profile`, `reason`, `ok`, `applied`, counters, `ms`, `settle_ms` | apply finished |
-| `restored` | `ok`, counters, `saver_ok`, `input_suspend_ok`, `thermal_ok`, `affinity_ok`, `downscale_ok`, `display_ok` | Service OFF restore finished |
+| `applied` | `profile`, `reason`, `ok`, `applied`, counters, `error?`, `ms`, `settle_ms` | apply finished |
+| `restored` | `ok`, counters, `saver_ok`, `input_suspend_ok`, `thermal_ok`, `affinity_ok`, `downscale_ok`, `display_ok`, `animation_ok` | Service OFF restore finished |
 | `env` | `env` | 30 s telemetry sample (on change) |
+| `wakeups` | `snapshot` | kernel wakeup counters (`source`, `base`, `age_s`, `awake_ms`, `rows`) |
+| `top_drain` | `snapshot` | `dumpsys batterystats` power/wake-lock rows (`source`, `unit`, `since`, `total`, `rows`) |
+| `cpu_now` | `snapshot` | ~2 s `/proc` CPU sample (`elapsed_ms`, `rows`) |
+| `battery` | `snapshot` | `dumpsys battery` health (`health`, `level`, `temp_c`, `voltage_v`, …) |
+| `alert` | `kind`, `title`, `body`, `notify` | temperature/drain threshold; the app posts the notification when `notify` is true |
 | `power` | `snapshot` | reply to `power`/`power_clear` (`window_s`, `live`, `current_bucket`, `history`, `peaks`) |
 | `power_live` | `sample`, `bucket?` | 3 s screen-on / 30 s screen-off sample while watching; `bucket` is the in-progress minute |
 | `diag` | `diag` | reply to `diag` |
@@ -50,9 +58,12 @@ disabled. `restore` closes the bridge gate immediately.
 | `bye` | — | graceful exit |
 
 `restored.ok` is true only when the engine restore **and all holds** succeeded
-(saver, input-suspend, thermal, thread placement, render scale, display scale). `applied.ok` is false when
+(saver, input-suspend, thermal, thread placement, render scale, display scale,
+animation scale). `applied.ok` is false when
 a real device had zero written/unchanged keys and every key was locked;
-`applied` distinguishes a real apply from a fully locked profile. Host
+`applied` distinguishes a real apply from a fully locked profile. When
+`applied.ok` is false, the optional `error` field carries the first concrete
+failure (plan error, rejected key or lock reason) for the app report. Host
 simulations (`SURYAPROFILER_DEBUG=1`, no device nodes) keep the all-missing
 case successful.
 
@@ -141,6 +152,19 @@ same unknown-wins rule, and screen-off buckets always carry `sleep`.
 Classification never writes a node and never takes a scenario away from
 MIUI.
 
+## Insight payload
+
+`insight` jobs are **read-only** and on demand; the daemon never samples them on
+a timer. `wakeups` reads `/sys/class/wakeup/wakeup*/{name,active_count,
+wakeup_count,total_time_ms,prevent_suspend_time_ms}` and aggregates rows with
+the same name. `mark=true` stores a baseline in `<state_dir>/wakeups-mark.json`;
+a later snapshot subtracts it and reports `base="mark"` + `age_s`. A boot-id
+change invalidates the mark. `top_drain` parses `dumpsys batterystats
+--charged` (`Estimated power use (mAh)`, fallback `All partial wake locks`);
+`cpu_now` samples `/proc/<pid>/{stat,status}` over ~2 s; `battery` parses
+`dumpsys battery`. The app owns the notification; `alert.notify=false` is an
+informational line (for example a cleared temperature warning).
+
 ## Diagnostics payload
 
 `diag.diag` carries the config, env snapshot, watchers, holds, the newest
@@ -152,7 +176,7 @@ log lines (oldest first, `<utc> <tag> [component] message`; `tag`
 E/W/I/D). The `holds` object also exposes `affinity_held`, `affinity_app`
 and `affinity_threads` for the opt-in thread placement.
 
-## Config keys (schema 2)
+## Config keys (schema 3)
 
 | key | default | Meaning |
 |---|---|---|
@@ -165,3 +189,8 @@ and `affinity_threads` for the opt-in thread placement.
 | `app_downscale` | `{}` | per-app render scale (`cmd game downscale`), canonical `0.3`–`0.9`; prior captured/restored |
 | `display_scale` | `"off"` | optional system-wide 20:9 preset: `80`, `75`, `70`, `hd`, `hd-compact`, `60`, `50`; exact `wm size`/density restored on Service OFF |
 | `log_level` | (env) | `error`/`warn`/`info`/`debug`; the env var `SURYAPROFILER_LOG` seeds the default, a config `log_level` (when present) overrides it — applied live on every config reload |
+| `temp_warn`, `temp_warn_c` | false, 45.0 | read-only battery temperature warning; clears 3 °C below the limit |
+| `drain_alert`, `drain_alert_rate` | false, 1.5 | screen-off drain report; notify at ≥1 h, ≥2% lost and ≥ the rate |
+| `animation_scale` | `"off"` | optional `"75"`/`"50"` Settings.Global animation hold, captured/restored |
+| `hibernate_apps`, `hibernate_min`, `hibernate_mode`, `hibernate_pkgs`, `protected_apps` | false, 5, `kill`, `{}`, `{}` | opt-in background app hibernation after screen-off; `kill` = background processes only, `stop` = force-stop |
+| `wifi_keep` | false | keep Wi-Fi on while the screen is off (only when it was on at screen-off) |

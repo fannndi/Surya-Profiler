@@ -95,6 +95,71 @@ MIUI 14, root APatch.
 - [ ] `doctor --config /data/data/com.suryaprofiler/files/config.json`:
       deployed profiles + restore baseline pass.
 
+## Battery insight + battery care (0.13 candidate)
+
+- [ ] Diagnostics → Wake: `base=boot`, age matches uptime; Mark → lock 10 min
+      → Wake: `base=mark`, age 10 min, app wake locks readable.
+- [ ] Diagnostics → Drain: rows show package labels (not only `UID …`);
+      `unit=mAh` on the normal path and `s` on the wake-lock fallback.
+- [ ] Diagnostics → CPU: a 2 s sample names the foreground app; opening it
+      again refreshes without freezing the UI.
+- [ ] Diagnostics/Power → Battery: `health=Good`, level/temp/voltage match
+      `dumpsys battery` and the Power live card.
+- [ ] Temperature warning: set 40 °C, heat the battery → one notification;
+      cool 3 °C → warning clears; heat again → warns again.
+- [ ] Drain alert: screen off ≥1 h unplugged with ≥2% loss → notification;
+      charging during the period suppresses it; the alert card lists it.
+- [ ] Animation scale: 0.5 → `settings get global window_animation_scale`
+      is 0.5; Service OFF restores the exact original (including a null key).
+- [ ] Hibernate: select one game + one chat app, protect the chat app, screen
+      off for the configured minutes → game background process gone, chat app
+      still alive; charging suppresses the run; foreground app skipped.
+- [ ] Wi-Fi keep ON: Wi-Fi on → screen off → `svc wifi disable` → daemon
+      re-enables; Wi-Fi off at screen-off stays off; airplane mode respected.
+- [ ] Service OFF: `restored.animation_ok=true`, `animation.json` empty,
+      `wifi_keep` state cleared, no hibernate run; `doctor` still `ok:true`.
+- [ ] Reboot/crash: `animation.json` and the wakeup mark are either restored
+      or safely invalidated; no orphan `am` process.
+
+## Privacy system mod (FLAG_SECURE + developer options)
+
+Prerequisite: the pinned build (`V14.0.2.0.SJGIDXM`) and stock hashes in
+`docs/PRIVACY.md`. The original `/system` files must remain unchanged.
+
+- [ ] Settings → Privacy & anti-detection shows the privacy status; the build
+      is supported and the card reports `Stock`/`Disabled`.
+- [ ] Enable → status `Installed — reboot or apply now`; the patched copies +
+      manifest exist under `/data/adb/suryaprofiler/privacy/` and the four
+      scripts exist under `/data/adb/{post-mount,post-fs-data,boot-completed,service}.d/`.
+- [ ] Apply now (or full reboot) → `active=true`; `/proc/mounts` shows both
+      bind mounts and `sha256sum /system/framework/services.jar` equals the
+      manifest patched hash.
+- [ ] FLAG_SECURE test app: **stock** → `screencap` fails/0-byte; **active** →
+      `screencap` succeeds and the capture shows the app content (red test
+      activity). No original jar was modified (`privacy status` stock hash
+      still matches after unmount).
+- [ ] Disable → scripts removed, `installed=false`, `active=true` while the
+      live mount remains; the card offers **Restore now** and **Reboot**.
+- [ ] Restore now (`nsenter` umount + `ctl.restart zygote`) → stock hashes,
+      `active=false`, `disabled=true`; a full reboot also returns stock.
+- [ ] Boot script: reboot with the mod installed → `mounted ...`, then
+      `already mounted ...` for the second copy; `boot-completed.d` clears
+      `boot_count`. Corrupt the patched jar/change a stock hash → the script
+      skips and the device boots stock.
+- [ ] Uninstall the app → the boot script sees no
+      `/data/app/*/com.suryaprofiler-*/base.apk` and mounts nothing on the
+      next boot.
+- [ ] Developer options: enable the master switch, select an app that reads
+      `Settings.Global.DEVELOPMENT_SETTINGS_ENABLED` and `ADB_ENABLED`
+      (test app or a detector). Open it → both read 0; `adb_enabled=0` drops
+      adb (expected). Home/leave → daemon logs `developer options restored`
+      and the real `1/1/0` values return.
+- [ ] Service OFF while a target is in front → the three keys are restored,
+      `dev_options_ok=true`; crash recovery (`holds.json`) restores them on
+      the next daemon start.
+- [ ] `surya-prof privacy status|install|remove|apply|unapply` JSON is valid;
+      no command writes `/system`.
+
 ## Reboot (optional)
 
 - [ ] Service ON survives reboot; boot receiver starts the daemon.

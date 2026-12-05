@@ -177,7 +177,10 @@ fn per_app_downscale_captures_applies_and_restores() {
     let text = wait_text(&cmd_log, "game downscale 0.8 com.test.game");
     assert!(text.contains("game downscale 0.8 com.test.game"), "{text}");
 
-    // Apply again, then Service OFF must restore the prior value.
+    // Apply again, then Service OFF must restore the prior value. Truncate
+    // first: the log already contains the first 0.7 write, and waiting on
+    // that stale line would race the restore against the new apply.
+    std::fs::write(&cmd_log, "").unwrap();
     write_config(
         &dir,
         r#"{"schema":2,"enabled":true,"dynamic":true,"base_profile":"balance",
@@ -252,7 +255,9 @@ fn display_scale_applies_and_restores_the_exact_original() {
         "400"
     );
 
-    // Apply again, and verify Service OFF restores.
+    // Apply again, and verify Service OFF restores. Truncate the log so the
+    // wait cannot match the first hd apply and race the restore.
+    std::fs::write(&log, "").unwrap();
     write_config(
         &dir,
         r#"{"schema":2,"enabled":true,"dynamic":true,"base_profile":"balance",

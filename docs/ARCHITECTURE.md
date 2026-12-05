@@ -13,7 +13,8 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
                                                        │
                         arbiter → worker → engine (catalog/plan/apply)
                                                        │
-                                   bridge (saver/input-suspend/thermal)
+                                   bridge (saver/input-suspend/thermal/dev-options)
+                                   privacy (system-mod DEX patch + boot script)
 ```
 
 ## Dependency rules
@@ -50,6 +51,12 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
 | `core/src/daemon/bridge/downscale/` | per-app render scale: AOSP `cmd game downscale`, prior capture, restore |
 | `core/src/daemon/bridge/display/` | optional global display presets: exact 20:9 `wm size`/density, capture/restore |
 | `core/src/daemon/power/` | read-only 3 s/30 s power sampler, one-minute buckets, peaks, JSONL history |
+| `core/src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / battery-health parsers |
+| `core/src/daemon/insight.rs` | on-demand insight jobs (threads, wakeup mark, dumpsys parsing) |
+| `core/src/daemon/alerts.rs` | temperature / screen-off drain threshold state |
+| `core/src/daemon/hibernate.rs` | opt-in background-app hibernation (`am kill`/`force-stop`) |
+| `core/src/daemon/bridge/wifi.rs` | opt-in screen-off Wi-Fi keeper |
+| `core/src/daemon/bridge/animation.rs` | captured Settings.Global animation-scale hold |
 | `core/src/daemon/publisher.rs` | stdout JSON-lines writer (bounded queue, backpressure policy) |
 | `core/src/daemon/instance.rs` | PID-file single-writer guard |
 | `core/src/main.rs` | binary entry |
@@ -63,9 +70,9 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
 |---|---|
 | `protocol/` | `ProfileId`, `DaemonCommands`, `DaemonEvent`, diagnostics parsers |
 | `config/` | `AppConfig` + pure `ConfigCodec` (schema/migration) |
-| `core/` | `RootBridge` (su/deploy), `FtClient`, engine facade, labels |
+| `core/` | `RootBridge` (su/deploy), `FtClient`, `PrivacyClient`, engine facade, labels |
 | `dynamic/` | FGS, daemon process, state, stock restore, receivers/tile |
-| `ui/` | Home, Apps, Power, Settings, Diagnostics, reusable cards/dialogs |
+| `ui/` | Home, Apps, Power, Settings, Diagnostics, reusable cards/dialogs; insight cards + battery-care/hibernate settings |
 
 ## Recipes
 
@@ -78,8 +85,19 @@ Compose UI ──► ViewModel ──► DynamicProfileService / DaemonLink ─�
 - **Add a daemon command/event:** add to `daemon/proto.rs`, handle it in
   `daemon/commands.rs`, mirror it in `protocol/DaemonCommands.kt` or
   `protocol/DaemonEvent.kt`, and add a host/unit test.
+- **Add a read-only insight:** parse in `engine/insight/`, run it from
+  `daemon/insight.rs` on a thread, emit a typed event; never block the 3 s
+  decision loop and never write a node.
+- **Add a captured hold:** state in `bridge/<name>.rs` + `bridge/store.rs`
+  path, sync in `bridge/lifecycle.rs` phase 2, release in `release_all`, and a
+  `*_ok` field in `ReleaseReport`; Service OFF must fail closed.
 - **Add a thermal scenario:** update `engine/thermal_scenario.rs` (PowerKeeper
   IDs), then the yield policy test in the same file.
+- **Privacy system mod:** patch targets live in `privacy/mod.rs`; the boot
+  script in `privacy/script.rs`; the CLI is `surya-prof privacy`. The app
+  card is `ui/PrivacyCard.kt`, the picker `ui/PrivacyAppsDialog.kt`, and the
+  daemon hold `bridge/holds/dev_options.rs` + `sync_dev_options`. The mod is
+  **not** part of `release_all`; Service OFF leaves it alone.
 - **Change Service OFF:** the only path is `Bridge::release_all` +
   `StockRestore`; every surface must report success before the service stops.
 

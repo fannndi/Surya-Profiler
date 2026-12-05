@@ -47,12 +47,17 @@ pub(crate) fn want(ctx: &SyncCtx) -> Option<&str> {
 }
 
 /// One placement sync; returns true when state changed (needs a persist).
-pub(crate) fn sync(st: &mut AffinityState, ctx: &SyncCtx) -> bool {
+/// A per-tid
+/// restore record is persisted before `taskset` pins the thread.
+pub(crate) fn sync_with<F>(st: &mut AffinityState, ctx: &SyncCtx, mut persist: F) -> bool
+where
+    F: FnMut(&AffinityState) -> Result<(), String>,
+{
     let Some(host) = Host::detect() else {
         return false;
     };
     match want(ctx) {
-        Some(pkg) => apply(st, pkg, &host),
+        Some(pkg) => apply_with(st, pkg, &host, &mut persist),
         None => match state::release_with(st, &host) {
             Ok(changed) => changed,
             Err(e) => {
@@ -63,7 +68,18 @@ pub(crate) fn sync(st: &mut AffinityState, ctx: &SyncCtx) -> bool {
     }
 }
 
+/// Test/legacy wrapper: no-op persistence.
+#[cfg(test)]
 fn apply(st: &mut AffinityState, pkg: &str, host: &Host) -> bool {
+    apply_with(st, pkg, host, &mut |_| Ok(()))
+}
+
+fn apply_with(
+    st: &mut AffinityState,
+    pkg: &str,
+    host: &Host,
+    persist: &mut dyn FnMut(&AffinityState) -> Result<(), String>,
+) -> bool {
     let mut changed = false;
     if st.target.as_deref() != Some(pkg) {
         if let Err(e) = state::release_with(st, host) {
@@ -142,20 +158,31 @@ fn apply(st: &mut AffinityState, pkg: &str, host: &Host) -> bool {
         if mask & !current != 0 || current == mask {
             continue;
         }
+        let rec = AppliedThread {
+            pid,
+            starttime: start,
+            tid: *tid,
+            comm: comm.clone(),
+            old_mask: current,
+            new_mask: mask,
+        };
+        // Write-ahead: the restore point must be durable before taskset.
+        st.threads.push(rec);
+        if let Err(e) = persist(st) {
+            warn(format!("{pkg}: affinity capture persist failed: {e}"));
+            st.threads.retain(|r| r.tid != *tid);
+            continue;
+        }
         match proc::set_mask(host, pid, *tid, mask) {
             Ok(()) => {
-                st.threads.push(AppliedThread {
-                    pid,
-                    starttime: start,
-                    tid: *tid,
-                    comm: comm.clone(),
-                    old_mask: current,
-                    new_mask: mask,
-                });
                 newly.push(format!("{comm}->{}", proc::format_list(mask)));
                 changed = true;
             }
-            Err(e) => warn(format!("{pkg}: {e}")),
+            Err(e) => {
+                warn(format!("{pkg}: {e}"));
+                st.threads.retain(|r| r.tid != *tid);
+                let _ = persist(st);
+            }
         }
     }
     if !newly.is_empty() {

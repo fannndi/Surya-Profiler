@@ -15,6 +15,7 @@
 //! the service-off restore has started. A failed restore calls `resume()`.
 
 mod affinity;
+mod animation;
 mod display;
 mod downscale;
 mod holds;
@@ -26,6 +27,7 @@ mod sync;
 #[cfg(test)]
 mod tests;
 mod thermal;
+mod wifi;
 
 pub use holds::HoldsInfo;
 pub use holds::ReleaseReport;
@@ -48,6 +50,10 @@ pub fn thermal_inspect() -> serde_json::Value {
 pub fn clean_holds(state_dir: &Path) -> ReleaseReport {
     let publisher = Publisher::new();
     let bridge = Bridge::recover(state_dir, publisher, None);
+    // The daemon main loop does this at startup; the CLI path (Service OFF
+    // with no daemon) must also release an orphan `input_suspend=1` even
+    // when holds.json is missing/corrupt.
+    bridge.reconcile_orphan_input_suspend();
     let report = bridge.release_all();
     if report.ok() {
         bridge.resume();
@@ -67,10 +73,14 @@ use std::sync::{Arc, Mutex};
 pub struct Bridge {
     holds_path: PathBuf,
     affinity_path: PathBuf,
+    animation_path: PathBuf,
     downscale_path: PathBuf,
     display_path: PathBuf,
     publisher: Arc<Publisher>,
     state: Mutex<State>,
+    /// Best-effort diagnostics mirror. `diag` must not block for seconds
+    /// behind a thermal select/`wm` write holding the state mutex.
+    holds_cache: Mutex<HoldsInfo>,
     /// Lock-free attribution mirror: -1 = no hold (arbiter sees live),
     /// 0/1 = the captured user value while a saver hold is active. Kept in
     /// sync with `state` so the decision loop never blocks on the bridge Mutex.
@@ -86,6 +96,10 @@ pub(crate) struct State {
     holds: Holds,
     /// Thread placement (opt-in Game-only): captured affinity per tid.
     affinity: affinity::AffinityState,
+    /// Optional system animation-scale hold (global settings).
+    animation: animation::AnimationState,
+    /// Screen-off Wi-Fi keeper state (transient; no restore).
+    wifi: wifi::WifiState,
     /// Per-app render scale holds (cmd game downscale).
     downscale: downscale::DownscaleState,
     /// Optional global display preset (wm size/density).
@@ -119,14 +133,23 @@ impl Bridge {
         }
     }
 
-    /// Read-only hold state for `diag` (brief lock; never any IO).
+    /// Read-only hold state for `diag`. Uses `try_lock`: a diagnostics
+    /// request must never wait behind a 4 s thermal select or a `wm` write.
     pub fn holds_info(&self) -> HoldsInfo {
-        let st = self.lock();
-        HoldsInfo {
+        let cached = self
+            .holds_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        let Ok(st) = self.state.try_lock() else {
+            return cached;
+        };
+        let info = HoldsInfo {
             saver_held: st.holds.saver_held,
             saver_saved: st.holds.saver_saved,
             input_suspend_held: st.holds.input_suspend_held,
             input_suspend_saved: st.holds.input_suspend_saved.clone(),
+            dev_options_held: st.holds.dev_options_held,
             thermal_held: st.holds.thermal_held,
             thermal_saved_sconfig: st.holds.thermal_saved_sconfig,
             thermal_profile: st.holds.thermal_profile.clone(),
@@ -138,7 +161,11 @@ impl Bridge {
             downscale_apps: st.downscale.apps.len(),
             display_held: st.display.active(),
             display_preset: st.display.applied.clone(),
-        }
+            animation_held: st.animation.active(),
+            animation_preset: st.animation.applied.clone(),
+        };
+        *self.holds_cache.lock().unwrap_or_else(|p| p.into_inner()) = info.clone();
+        info
     }
 
     fn refresh_attribution(&self) {

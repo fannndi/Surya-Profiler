@@ -33,6 +33,19 @@ class DaemonEventTest {
         assertTrue(ev.ok)
     }
 
+    @Test fun parsesAppliedFailureReason() {
+        val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"applied","profile":"game","reason":"app","ok":false,
+                   "applied":false,"wrote":0,"verified":0,"failed":1,
+                   "error":"policy0.scaling_max_freq: write rejected",
+                   "ms":12,"settle_ms":400}""",
+            ),
+        ) as DaemonEvent.Applied
+        assertEquals(false, ev.ok)
+        assertEquals("policy0.scaling_max_freq: write rejected", ev.error)
+    }
+
     @Test fun parsesRestoredHoldFailure() {
         val ev = DaemonEvent.parse(
             JSONObject(
@@ -78,6 +91,58 @@ class DaemonEventTest {
         assertEquals(1, ev.entries.size)
         assertEquals(2L, ev.heals.total)
         assertEquals(4, ev.heals.lastKeys)
+    }
+
+    @Test fun parsesInsightPayloads() {
+        val wake = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"wakeups","snapshot":{"source":"wakeup","base":"mark",
+                   "age_s":120,"awake_ms":5000,"rows":[
+                   {"name":"wlan_wake","awake_ms":1200,"active":3,"wakeups":2,"prevent_ms":0}]}}""",
+            ),
+        ) as DaemonEvent.Wakeups
+        assertEquals("mark", wake.snapshot.base)
+        assertEquals(1, wake.snapshot.rows.size)
+        assertEquals(1200L, wake.snapshot.rows[0].awakeMs)
+
+        val drain = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"top_drain","snapshot":{"source":"power","unit":"mAh",
+                   "total":100,"since":"1h","rows":[
+                   {"value":30,"share_pct":30,"kind":"hw","label":"Screen"}]}}""",
+            ),
+        ) as DaemonEvent.TopDrain
+        assertEquals(100.0, drain.snapshot.total, 0.01)
+        assertEquals("Screen", drain.snapshot.rows[0].label)
+
+        val cpu = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"cpu_now","snapshot":{"elapsed_ms":2000,"rows":[
+                   {"pid":7,"uid":10123,"name":"com.foo","pkg":"com.foo","cpu_pct":12.5}]}}""",
+            ),
+        ) as DaemonEvent.CpuNow
+        assertEquals(12.5, cpu.snapshot.rows[0].cpuPct, 0.01)
+
+        val battery = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"battery","snapshot":{"health_code":2,"health":"Good",
+                   "level":85,"temp_c":32.0,"voltage_v":4.4}}""",
+            ),
+        ) as DaemonEvent.Battery
+        assertEquals("Good", battery.snapshot.health)
+        assertEquals(85, battery.snapshot.level)
+    }
+
+    @Test fun parsesAlert() {
+        val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"alert","kind":"temp","title":"Battery at 45.0 °C",
+                   "body":"cool down","notify":true}""",
+            ),
+        ) as DaemonEvent.Alert
+        assertEquals("temp", ev.kind)
+        assertTrue(ev.notify)
+        assertEquals("cool down", ev.body)
     }
 
     @Test fun restoredCarriesHoldSurfaces() {

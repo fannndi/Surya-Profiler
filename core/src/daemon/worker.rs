@@ -74,6 +74,8 @@ pub struct AppliedEvent {
     pub wrote: usize,
     pub verified: usize,
     pub failed: usize,
+    /// First concrete failure, mirrored into the `applied` event.
+    pub error: Option<String>,
     pub ms: u64,
     pub settle_ms: u64,
     /// Watchdog reconcile that wrote keys (auto-revive heal).

@@ -6,7 +6,8 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
 > Apps Profile only. DND, refresh-rate follow, charge limit, bypass policy,
 > battery/thermal guards, quiet hours, backup, jank boost, maintenance, MIUI
 > performance mirror and game checker were removed. Open questions about
-> those features are archived/out of scope.
+> those features are archived/out of scope. The 2026-11-28 battery-insight/
+> care addition (section 19) is opt-in and does not re-open those surfaces.
 >
 > **Resolved in the 2026-11-19/20 E2E:** app install + APatch root grant,
 > binary deploy, FGS/daemon start, 3 profile applies + sleep, per-app
@@ -256,3 +257,67 @@ Hal yang belum cukup bukti dan perlu diputuskan sebelum implementasi final.
   Seven Knights, split-screen and Sleep; navigation needs one manual Start
   tap to capture `sconfig` 19) and, only if the data shows a benefit,
   user-owned scenario→profile mapping (default off).
+
+## 19. Battery insight + battery care — host-only 2026-11-28
+
+- **Implemented:** read-only wake sources/top drain/CPU now/battery health,
+  temperature + screen-off drain alerts, animation-scale hold, selected-app
+  hibernation, and the screen-off Wi-Fi keeper. Protocol v4, config schema 3.
+- **Open:** device E2E for the `dumpsys batterystats` shape, the
+  `alerts` notification channel, hibernation’s foreground detection, and
+  Wi-Fi keep’s user-off ambiguity. See `docs/BATTERY-INSIGHT.md`.
+- **Deferred:** screen-off location/BT/data/NFC/5G (call/audio/tethering
+  exceptions + restore ledger), app standby buckets, F2FS/dex2oat/cache.
+- **Rejected for now:** charge pause/bypass, heat guard, refresh rate,
+  cpuidle/UFS PM, RAM/zram/LMK, Doze/GMS/debloat. They conflict with the
+  ownership rules or were removed from product scope; revisit only with a
+  new device-evidence section.
+
+## Privacy system mod — open items (2026-11-27)
+
+- **Window-level only.** `SurfaceView.setSecure()`/DRM secure surfaces are not
+  patched; Netflix/Widevine L1 and some video apps can still black out. A
+  `framework.jar` patch was prototyped conceptually but deliberately not
+  shipped (boot-image/DRM risk). Revisit only with a device test matrix.
+- **`adb_enabled=0` drops adb** while a selected app is in front. Intended for
+  anti-detection, but it breaks a live `adb` session. Decide whether to add a
+  "keep adb while charging/USB" exception or leave it explicit.
+- **Start-up race.** The `am_proc_start` pre-arm writes the three settings
+  before the first activity resume, but an `Application.onCreate` check can
+  still win. Framework-level `Settings.Global` spoofing (Android 17 style)
+  is the robust alternative; not implemented.
+- **Cleaning stale selected packages.** The app picker now shows
+  "Not launchable" rows for uninstalled selections; consider auto-pruning on
+  save or a "Clear all" action.
+- **Removed mod keeps 24 MB of patched copies.** `privacy remove` keeps them
+  while the live mount is active (status needs the hashes). Add a purge
+  command for users who want the space back after `unapply`.
+- **ROM updates** invalidate the pinned hashes; the app reports `reason` and
+  the boot script stays stock. The on-device patcher is generic by class +
+  method name, but `install` is hash/build-gated; a new build requires
+  updating the pinned constants (and a rebuild) before it will run. Consider
+  a user-confirmed "patch this new build" path after an OTA.
+
+## 0.13 audit follow-ups (2026-12-05)
+
+- **Battery insight/care device matrix is still host-only.** Needs the MIUI
+  `dumpsys batterystats` shape, alert notifications, hibernation foreground
+  detection and Wi-Fi keep on the real build before the 0.13 checklist can
+  be called complete.
+- **Stock capture quiescence is bounded, not perfect.** The first
+  `stock.json` waits up to 5 s for `msm_performance.cpu_min_freq` to read 0.
+  If a boost lasts longer, the capture falls back to the live value (restore
+  still writes a valid floor); a fresh boot/clean state dir is the reliable
+  way to re-seed.
+- **AutomationReceiver stays exported without a custom permission.** The
+  documented Tasker/MacroDroid/`adb` callers need it; it only changes the
+  base Device Profile, rejects non-explicit broadcasts and validates the id.
+  Revisit if a safe shared-token/permission path can keep adb working.
+- **Bridge holds still serialize subprocess IO.** `diag` is non-blocking
+  (`try_lock` + cache), but a Service OFF release can wait behind an
+  in-flight thermal select / `wm` command. It is bounded by the subprocess
+  timeouts; splitting the state lock would be the next step if it becomes
+  visible.
+- **Audit device kernel was 4.14.206 (custom).** Re-verify the 4.14.190
+  stock-kernel evidence after returning to stock; no reboot was performed in
+  this audit.

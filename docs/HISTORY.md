@@ -3,6 +3,27 @@
 Kronologi bukti E2E device dan sesi reverse-engineering (isi penuh,
 struktur digabung 2026-11-24).
 
+---
+
+## BATTERY-INSIGHT-2026-11-28.md (host-only)
+
+Clean-room adaptation of HyperCool ideas; no GPL code copied. Host evidence:
+
+- `cargo test`: **316 unit tests**, **24 daemon E2E** (including
+  `daemon_insight.rs`: fake dumpsys + fake sysfs answer `wakeups`,
+  `top_drain`, `cpu_now`, `battery` and exit cleanly).
+- `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`: clean.
+- `scripts/arch-check.sh`: dependency direction, Kotlin purity, 300-line
+  budget and protocol parity v4 pass.
+- Kotlin JVM: **62 tests** (config schema-3 roundtrip/canonicalization,
+  insight/alert parsing, screen-off drain aggregation).
+- Parser fixtures: wakeup aggregation/diff (boot-id invalidation), estimated
+  power + partial wake-lock fallback, `/proc` stat/status, `dumpsys battery`,
+  temperature crossing/re-arm, drain high/short/charging.
+- Not yet device-verified: `dumpsys batterystats` MIUI 14 shape, alert
+  notifications, hibernation foreground detection, Wi-Fi keep on the real
+  ROM. Checklist: `docs/DEVICE-E2E.md`, design/matrix:
+  `docs/BATTERY-INSIGHT.md`.
 
 ---
 
@@ -1787,3 +1808,107 @@ the synthetic-in-daemon path was not reproducible on demand this session.
 
 Not exercised live: MIUI's navigation scenario (`sconfig` 19) — turn-by-turn
 needs one manual Start tap; planned for the first scenario A/B run.
+
+## PRIVACY-2026-11-27.md
+
+## Privacy system mod (FLAG_SECURE + per-app developer options) — 2026-11-27
+
+Device: POCO X3 NFC (`surya`), MIUI 14 `V14.0.2.0.SJGIDXM`, Android 12,
+APatch (`u:r:magisk:s0`). Framework dump: the MIO-KITCHEN MIUI14-ID-07 tree;
+`services.jar`, `miui-services.jar` and `framework.jar` SHA-256 match the
+device exactly.
+
+### RE / patch targets
+
+- `services.jar` → `classes2.dex`:
+  `Lcom/android/server/wm/WindowState;->isSecureLocked()Z` returns true on
+  `FLAG_SECURE` (0x2000) or a device-policy capture denial. Patched to
+  `const/4 v0, 0` + `return v0`.
+- `miui-services.jar` → `classes.dex`:
+  `Lcom/android/server/wm/WindowStateAnimatorImpl;->isAllowedDisableScreenshot(Lcom/android/server/wm/WindowState;)Z`
+  returns `(extraFlags & 0x800000) != 0`; `WindowStateAnimator.createSurfaceLocked`
+  adds surface flag `0x40` when true. Patched to `return false`.
+- Window-level only; `framework.jar` / `SurfaceView.setSecure` deliberately
+  untouched.
+
+The in-place patcher keeps `insns_size` (nops pad the old body), clears
+`debug_info_off`, and refreshes the DEX SHA-1/Adler-32. No offset moves. Host
+POC verified with baksmali/smali, the Rust patcher, JADX (`return false`) and
+the real jars; fixture `core/tests/fixtures/privacy/target.dex`.
+
+### Delivery (no module, no `/system` write)
+
+- `privacy install` patches copies under
+  `/data/adb/suryaprofiler/privacy/`, `chcon u:object_r:system_file:s0`,
+  writes `manifest.json` and four scripts:
+  `/data/adb/post-mount.d/surya_privacy.sh`,
+  `/data/adb/post-fs-data.d/surya_privacy.sh`,
+  `/data/adb/boot-completed.d/surya_privacy_reset.sh`,
+  `/data/adb/service.d/surya_privacy_reset.sh`.
+- APatch executed both mount copies. First boot:
+  `mounted /system/framework/services.jar`,
+  `mounted /system/framework/miui-services.jar`,
+  then `already mounted ...` on the second copy. `boot-completed.d` cleared
+  `boot_count`.
+- `/proc/mounts` shows the two bind mounts; live hashes equal the manifest
+  patched hashes. The stock `/system` inodes were never written.
+- `privacy apply` mounts in init's namespace (`nsenter -t 1 -m`) and
+  `setprop ctl.restart zygote`; `privacy unapply` unmounts + restarts zygote.
+  Both were verified; no full reboot needed after the initial install.
+- The boot script has a build-id counter: >3 boots without
+  `boot-completed` → `disable` + skip (bootloop guard); app-uninstall check is
+  `/data/app/*/com.suryaprofiler-*/base.apk`. SELinux needed no policy change
+  for `chcon`/`bind` on this device; a scoped `magiskpolicy --live` retry is
+  only a fallback.
+
+### Device E2E
+
+- Stock: a tiny `FLAG_SECURE` test activity (`test.secure`, red 200/30/30)
+  made `screencap` fail (rc 1, 0-byte file) while it was foreground.
+- Active: `screencap` succeeded and the decoded center pixel was
+  `(200, 30, 30)`; the same activity read `dev=0 adb=0 wifi=0` when selected.
+- `adb_enabled=0` dropped adb while the target app was in front — intended.
+  Leaving the app produced `bridge: developer options restored` and the real
+  `1/1/0` values returned; `holds.json` released the dev-options fields.
+- UI lifecycle verified: Enable → `Installed — reboot or apply now`;
+  Apply now → `active=true` after the zygote restart; Disable →
+  `installed=false, active=true` (live mount retained, manifest kept);
+  Restore now → stock hashes + `disabled=true`; install+apply from stock
+  re-mounted the copies.
+- Test app and its `dev_hide_apps` entry were removed after the run; the
+  final device state has the privacy mod installed/active and developer
+  options off by default.
+
+### Known limits
+
+- Window-level only (no `SurfaceView.setSecure`/DRM); FLAG_SECURE removal is a
+  security downgrade; not a Play Integrity/root-detection fix.
+- `adb` drops while a selected app is in front; an `Application.onCreate`
+  check can race the `am_proc_start` pre-arm.
+- OTA/build change → stock hash mismatch → the boot script skips and the app
+  refuses to install until rebuilt for the new jars.
+
+## 0.13.0 audit hardening — 2026-12-05
+
+Device baseline: POCO X3 NFC (`surya`), MIUI 14 `V14.0.2.0.SJGIDXM`,
+Android 12, **custom kernel `4.14.206-perf-gff0e679cff6e`** (the stock-kernel
+evidence above remains 4.14.190). Root APatch. No reboot was performed; the
+service stayed OFF and the app config was seeded `enabled=false`.
+
+- Built 0.13.0 (`versionCode=13`) and deployed the APK + arm64 daemon
+  (sha256 `74f3e601…b7ac72`, byte-identical to `app/src/main/assets`).
+- Debug binary (host `cargo test`) and release binary agree on the version;
+  asset lockstep, fmt, clippy, 329 unit, 26 daemon E2E and 64 Kotlin JVM
+  tests pass.
+- CLI E2E: `apply powersave` 34/34 written/verified, max
+  `1612800/1843200`; `apply game` 38/38, max **`1804800/2304000`**
+  (`policy0` 1612800→1804800, `policy6` 1843200→2304000); `restore` 15/15,
+  all holds OK, `active=null`, `last_mode=restore`, `written={}`,
+  `sconfig=0`, stock max/min `1804800/2304000` + `1248000/979200`.
+- Daemon smoke on a disposable state dir (`enabled=false`): `hello`
+  protocol 4 / pid, `pong`, full `diag` snapshot, clean `bye` on stdin EOF.
+- Not yet exercised on device in this run: battery insight (`dumpsys
+  batterystats` shape), alert notifications, hibernation foreground
+  detection, Wi-Fi keep, and the full `docs/DEVICE-E2E.md` 0.13 checklist.
+  The stock-capture quiescence wait only applies to a first capture (the
+  audit state dir already had `stock.json`), so it remains host-tested.

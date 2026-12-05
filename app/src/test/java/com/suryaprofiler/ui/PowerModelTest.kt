@@ -50,6 +50,70 @@ class PowerModelTest {
         segmentId = segmentId,
     )
 
+    @Test
+    fun screenOffDrainGroupsContiguousBucketsAndSkipsShortPeriods() {
+        val long = (0 until 31).map { i ->
+            bucket(
+                t = i * 60_000L,
+                avgUa = 1_000,
+                pct = 80 - i / 10,
+                screenOn = false,
+                startMs = i * 60_000L,
+                endMs = (i + 1) * 60_000L,
+            )
+        }
+        val drains = screenOffDrains(long)
+        assertEquals(1, drains.size)
+        assertEquals(31, drains[0].minutes)
+        assertEquals(80, drains[0].pctStart)
+        assertEquals(77, drains[0].pctEnd)
+        assertEquals(3, drains[0].pctLost)
+        assertTrue(drains[0].ratePerHour > 5.0)
+        assertTrue("last period has no screen-on bucket", drains[0].ongoing)
+
+        val short = (0 until 10).map { i ->
+            bucket(
+                t = i * 60_000L,
+                avgUa = 1_000,
+                pct = 80,
+                screenOn = false,
+                startMs = i * 60_000L,
+                endMs = (i + 1) * 60_000L,
+            )
+        }
+        assertTrue(screenOffDrains(short).isEmpty())
+    }
+
+    @Test
+    fun screenOffDrainSplitsGapsAndCharging() {
+        fun offbase(startMin: Int) = (0 until 35).map { i ->
+            bucket(
+                t = (startMin + i) * 60_000L,
+                avgUa = 1_000,
+                pct = 80 - i / 10,
+                screenOn = false,
+                startMs = (startMin + i) * 60_000L,
+                endMs = (startMin + i + 1) * 60_000L,
+            )
+        }
+        val gap = offbase(0) + offbase(300)
+        assertEquals(2, screenOffDrains(gap).size)
+
+        val charging = offbase(0) + listOf(
+            bucket(
+                t = 35 * 60_000L,
+                avgUa = -500_000,
+                pct = 80,
+                screenOn = false,
+                startMs = 35 * 60_000L,
+                endMs = 36 * 60_000L,
+            ),
+        ) + offbase(36)
+        val split = screenOffDrains(charging)
+        assertEquals(2, split.size)
+        assertTrue(split.all { it.pctLost >= 0 })
+    }
+
     private fun sample(
         currentUa: Long? = null,
         voltageUv: Long? = 4_000_000,

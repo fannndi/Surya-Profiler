@@ -37,18 +37,28 @@ import com.suryaprofiler.dynamic.DynamicProfileState
 fun DiagnosticsScreen(onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val running by DynamicProfileState.running.collectAsStateWithLifecycle()
+    val daemonConnected by DynamicProfileState.daemonConnected.collectAsStateWithLifecycle()
     val diag by DynamicProfileState.diag.collectAsStateWithLifecycle()
     val env by DynamicProfileState.env.collectAsStateWithLifecycle()
     val stats by DynamicProfileState.stats.collectAsStateWithLifecycle()
     val heals by DynamicProfileState.heals.collectAsStateWithLifecycle()
     val logs by DynamicProfileState.logs.collectAsStateWithLifecycle()
+    val wakeups by DynamicProfileState.wakeups.collectAsStateWithLifecycle()
+    val topDrain by DynamicProfileState.topDrain.collectAsStateWithLifecycle()
+    val cpuNow by DynamicProfileState.cpuNow.collectAsStateWithLifecycle()
+    val batteryHealth by DynamicProfileState.batteryHealth.collectAsStateWithLifecycle()
+    val alerts by DynamicProfileState.alerts.collectAsStateWithLifecycle()
 
     // Fresh data on open and when the daemon becomes ready (a Diagnostics
     // screen opened during service start must not stay empty forever).
-    LaunchedEffect(running) {
-        if (running) {
+    LaunchedEffect(running, daemonConnected) {
+        if (running && daemonConnected) {
             DaemonLink.send(DaemonCommands.diag())
             DaemonLink.send(DaemonCommands.stats())
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_WAKEUPS))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_TOPDRAIN))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUNOW))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
         }
     }
 
@@ -87,7 +97,11 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                             type = "text/plain"
                             putExtra(android.content.Intent.EXTRA_TEXT, body)
                         }
-                        context.startActivity(android.content.Intent.createChooser(i, "Share diagnostics"))
+                        runCatching {
+                            context.startActivity(
+                                android.content.Intent.createChooser(i, "Share diagnostics"),
+                            )
+                        }
                     }) {
                         Icon(Icons.Default.Share, contentDescription = "Share")
                     }
@@ -116,6 +130,32 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             item(key = "env") { EnvCard(env) }
             item(key = "thermal") { ThermalCard(env, diag) }
             item(key = "thermal-events") { ThermalEventsCard(diag?.thermalEvents ?: emptyList()) }
+            item(key = "insight") {
+                InsightActionsCard(
+                    onWakeups = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_WAKEUPS))
+                    },
+                    onMark = {
+                        DaemonLink.send(
+                            DaemonCommands.insight(DaemonCommands.INSIGHT_WAKEUPS, mark = true),
+                        )
+                    },
+                    onTopDrain = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_TOPDRAIN))
+                    },
+                    onCpuNow = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUNOW))
+                    },
+                    onBattery = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
+                    },
+                )
+            }
+            item(key = "wakeups") { WakeupsCard(wakeups) }
+            item(key = "topdrain") { TopDrainCard(topDrain) }
+            item(key = "cpunow") { CpuNowCard(cpuNow) }
+            item(key = "battery") { BatteryHealthCard(batteryHealth) }
+            item(key = "alerts") { AlertsCard(alerts) }
             item(key = "heal") { HealCard(heals) }
             item(key = "stats24") { StatsSummaryCard(stats) }
             item(key = "stats") { TransitionsCard(stats) }

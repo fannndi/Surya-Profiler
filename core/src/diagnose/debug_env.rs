@@ -70,7 +70,7 @@ pub fn debug_env(state_dir: &Path) -> Result<Value, String> {
             "governor_node": node(&format!("sys/devices/system/cpu/cpufreq/{scope}/scaling_governor")),
         })
     };
-    let input_boost = node("sys/module/msm_performance/parameters/cpu_boost_input_freq");
+    let input_boost = node("sys/module/cpu_boost/parameters/input_boost_freq");
 
     let diag_note = match (&desired, &active) {
         (None, None) => "stock: no profile holds the device".to_string(),

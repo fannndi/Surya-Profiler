@@ -1,5 +1,7 @@
 package com.suryaprofiler.dynamic
 
+import com.suryaprofiler.protocol.BatteryHealthSnapshot
+import com.suryaprofiler.protocol.CpuNowSnapshot
 import com.suryaprofiler.protocol.DiagInfo
 import com.suryaprofiler.protocol.EnvSnapshot
 import com.suryaprofiler.protocol.HealsInfo
@@ -7,6 +9,8 @@ import com.suryaprofiler.protocol.PowerBucket
 import com.suryaprofiler.protocol.PowerSample
 import com.suryaprofiler.protocol.PowerSnapshot
 import com.suryaprofiler.protocol.StatEntry
+import com.suryaprofiler.protocol.TopDrainSnapshot
+import com.suryaprofiler.protocol.WakeupsSnapshot
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.concurrent.atomic.AtomicLong
@@ -23,6 +27,8 @@ data class AppliedEvent(
     val wrote: Int,
     val verified: Int,
     val failed: Int,
+    /** First concrete failure from the daemon (null when ok). */
+    val error: String? = null,
     val ms: Long,
     val settleMs: Long,
 )
@@ -36,10 +42,23 @@ data class RestoredEvent(
     val failed: Int,
     /** Opt-in thread placement restore succeeded (additive, default true). */
     val affinityOk: Boolean = true,
+    /** Developer-options hold restore succeeded. */
+    val devOptionsOk: Boolean = true,
     /** Per-app render-scale restore succeeded. */
     val downscaleOk: Boolean = true,
     /** Global display preset restore succeeded. */
     val displayOk: Boolean = true,
+    /** Optional animation-scale restore succeeded. */
+    val animationOk: Boolean = true,
+)
+
+/** One threshold alert, kept for the Diagnostics/Power surfaces. */
+data class AlertEvent(
+    val atMs: Long,
+    val kind: String,
+    val title: String,
+    val body: String,
+    val notify: Boolean,
 )
 
 /**
@@ -86,6 +105,34 @@ object DynamicProfileState {
     /** Latest live power sample while the Power screen is open. */
     val powerLive = MutableStateFlow<PowerSample?>(null)
 
+    // --- read-only insight (on demand) --------------------------------------
+
+    val wakeups = MutableStateFlow<WakeupsSnapshot?>(null)
+    val topDrain = MutableStateFlow<TopDrainSnapshot?>(null)
+    val cpuNow = MutableStateFlow<CpuNowSnapshot?>(null)
+    val batteryHealth = MutableStateFlow<BatteryHealthSnapshot?>(null)
+
+    /** Newest alerts (oldest first, capped). */
+    val alerts = MutableStateFlow<List<AlertEvent>>(emptyList())
+
+    fun pushAlert(kind: String, title: String, body: String, notify: Boolean) {
+        val ev = AlertEvent(
+            atMs = System.currentTimeMillis(),
+            kind = kind,
+            title = title,
+            body = body,
+            notify = notify,
+        )
+        alerts.value = (alerts.value + ev).takeLast(40)
+    }
+
+    fun resetInsight() {
+        wakeups.value = null
+        topDrain.value = null
+        cpuNow.value = null
+        batteryHealth.value = null
+    }
+
     /** In-progress buckets received live since the last snapshot. */
     val powerLiveBuckets = MutableStateFlow<List<PowerBucket>>(emptyList())
 
@@ -103,7 +150,10 @@ object DynamicProfileState {
     /** Service/daemon lifecycle hook; a disconnect invalidates live power data. */
     fun setDaemonConnected(connected: Boolean) {
         daemonConnected.value = connected
-        if (!connected) resetPower()
+        if (!connected) {
+            resetPower()
+            resetInsight()
+        }
     }
 
     /** Merges one live bucket by segment (or minute for legacy rows). */
@@ -141,16 +191,25 @@ object DynamicProfileState {
     /** In-app relay of the daemon's stderr log (capped, timestamped). */
     val logs = MutableStateFlow<List<String>>(emptyList())
 
+    /** A user Clear must not be undone by the next `diag` re-seed. */
+    @Volatile private var logsCleared = false
+
     private val logTime = ThreadLocal.withInitial {
         java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
     }
 
     fun pushLog(line: String) {
-        val time = logTime.get()!!.format(java.util.Date())
-        logs.value = (logs.value + "$time  $line").takeLast(200)
+        // The daemon already prefixes its lines with a UTC timestamp; adding
+        // a second local clock made every line carry two different times.
+        val hasStamp = line.length >= 19 &&
+            line[4] == '-' && line[7] == '-' && line[10] == ' '
+        val prefix = if (hasStamp) "" else logTime.get()!!.format(java.util.Date()) + "  "
+        logsCleared = false
+        logs.value = (logs.value + "$prefix$line").takeLast(200)
     }
 
     fun clearLogs() {
+        logsCleared = true
         logs.value = emptyList()
     }
 
@@ -160,7 +219,7 @@ object DynamicProfileState {
      * A non-empty live capture always wins (single time source).
      */
     fun seedLogs(lines: List<String>) {
-        if (lines.isEmpty() || logs.value.isNotEmpty()) return
+        if (logsCleared || lines.isEmpty() || logs.value.isNotEmpty()) return
         logs.value = lines.takeLast(200)
     }
 

@@ -10,6 +10,7 @@ use crate::engine::profile::Profile;
 use crate::engine::readback::{readback_matches, readback_matches_exact};
 use crate::engine::validate::validate_value;
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -86,13 +87,28 @@ pub fn write_rank(key: &str) -> u8 {
 }
 
 pub fn build_plan(profile: &Profile, probe: &ProbeData) -> Plan {
-    build_plan_opt(profile, probe, false)
+    build_plan_with_written(profile, probe, false, &BTreeMap::new())
 }
 
 /// Same as [`build_plan`] (`exact_freq = true` used by the reconcile pass:
 /// leftover FreqMin/FreqMax values are rewritten, not accepted as "external
 /// QoS winning").
 pub fn build_plan_opt(profile: &Profile, probe: &ProbeData, exact_freq: bool) -> Plan {
+    build_plan_with_written(profile, probe, exact_freq, &BTreeMap::new())
+}
+
+/// Plan builder with the engine's last verified writes.
+///
+/// `written` distinguishes a frequency cap/floor this engine wrote earlier
+/// from one an external writer (thermal cooling, MIUI QoS) lowered. A
+/// stricter external cap still wins; a cap the engine itself set is raised
+/// again when a new profile asks for a higher one.
+pub fn build_plan_with_written(
+    profile: &Profile,
+    probe: &ProbeData,
+    exact_freq: bool,
+    written: &BTreeMap<String, String>,
+) -> Plan {
     let mut errors = Vec::new();
     let mut ops = Vec::new();
 
@@ -140,8 +156,20 @@ pub fn build_plan_opt(profile: &Profile, probe: &ProbeData, exact_freq: bool) ->
             validate_value(e, wanted, probe, planned_max)
         };
 
+        // A frequency cap/floor is allowed to be "stricter than requested"
+        // because thermal cooling or the perf HAL QoS may own it. That rule
+        // must not swallow a change the engine itself made: when the live
+        // value is exactly our last verified write, a new profile may raise
+        // (FreqMax) or lower (FreqMin) it again.
+        let engine_owns_shift = matches!(e.kind, Kind::FreqMax | Kind::FreqMin)
+            && current
+                .as_deref()
+                .is_some_and(|cur| written.get(key).is_some_and(|w| w.trim() == cur.trim()))
+            && current.as_deref().map(str::trim) != Some(resolved.trim());
+
         let status = match problem {
             Some(msg) => OpStatus::Locked(msg),
+            None if engine_owns_shift => OpStatus::Ok,
             None => match &current {
                 Some(cur) if exact_freq => {
                     if readback_matches_exact(e.kind, &resolved, cur) {
@@ -164,6 +192,29 @@ pub fn build_plan_opt(profile: &Profile, probe: &ProbeData, exact_freq: bool) ->
             current,
             status,
         });
+    }
+
+    // A profile/custom pack can request a floor above its own cap. OPP
+    // rounding is directional (cap rounds down, floor rounds up), so values
+    // that looked ordered can invert after resolution. Lock the floor; the
+    // cap is still writable and the kernel would clamp the floor anyway.
+    for scope in ["policy0", "policy6"] {
+        let max_key = format!("{scope}.scaling_max_freq");
+        let min_key = format!("{scope}.scaling_min_freq");
+        let get = |key: &str| {
+            ops.iter()
+                .find(|o| o.key == key)
+                .and_then(|o| o.resolved.trim().parse::<u64>().ok())
+        };
+        if let (Some(min), Some(max)) = (get(&min_key), get(&max_key)) {
+            if min > max {
+                if let Some(op) = ops.iter_mut().find(|o| o.key == min_key) {
+                    op.status = OpStatus::Locked(format!(
+                        "min {min} > resolved max {max}; raise the cap or lower the floor"
+                    ));
+                }
+            }
+        }
     }
 
     // Kernel invariant: sched_downmigrate < sched_upmigrate (validated by

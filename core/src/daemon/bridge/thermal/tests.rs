@@ -385,6 +385,52 @@ fn foreign_blob_and_plaintext_are_flagged_owned_not() {
 }
 
 #[test]
+fn canonical_foreign_map_is_flagged_and_removed() {
+    let root = tmp("files-canonical-map");
+    let config = root.join("data/vendor/thermal/config");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("thermal-map.conf"),
+        b"[0:thermal-normal.conf]\n[9:thermal-tgame.conf]\n",
+    )
+    .unwrap();
+    let s = files::scan_at(&root);
+    let names: Vec<&str> = s["foreign"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["thermal-map.conf"]);
+    let report = files::fix_at(&root);
+    assert_eq!(report["removed"], json!(["thermal-map.conf"]));
+    assert!(!config.join("thermal-map.conf").exists());
+
+    // A foreign map next to our marker is still not ours (the map content
+    // has no Surya indices); fix must remove it so release can finish.
+    fs::write(config.join(MARKER_NAME), MARKER_BODY).unwrap();
+    fs::write(
+        config.join("thermal-map.conf"),
+        b"[0:thermal-normal.conf]\n",
+    )
+    .unwrap();
+    let s = files::scan_at(&root);
+    assert_eq!(
+        s["foreign"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["name"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["thermal-map.conf"]
+    );
+    let report = files::fix_at(&root);
+    assert_eq!(report["removed"], json!(["thermal-map.conf"]));
+    assert!(config.join(MARKER_NAME).exists());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn fix_removes_only_foreign_files() {
     let root = tmp("files-fix");
     let config = root.join("data/vendor/thermal/config");

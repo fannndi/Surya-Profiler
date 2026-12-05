@@ -2,6 +2,7 @@ package com.suryaprofiler.ui
 
 import com.suryaprofiler.core.ApplyReport
 import com.suryaprofiler.core.Plan
+import com.suryaprofiler.core.PrivacyStatus
 import com.suryaprofiler.core.Profile
 import com.suryaprofiler.core.Status
 
@@ -39,9 +40,31 @@ data class HomeUiState(
     val threadAffinity: Boolean = false,
     /** Global display preset (`off`, `hd`, `80`, ...). */
     val displayScale: String = "off",
+    /** Battery temperature warning (read-only telemetry). */
+    val tempWarn: Boolean = false,
+    val tempWarnC: Float = 45f,
+    /** Screen-off drain report + high-drain notification. */
+    val drainAlert: Boolean = false,
+    val drainAlertRate: Float = 1.5f,
+    /** Optional system animation scale (`off`, `75`, `50`). */
+    val animationScale: String = "off",
+    /** Opt-in background-app hibernation. */
+    val hibernateApps: Boolean = false,
+    val hibernateMin: Int = 5,
+    val hibernateMode: String = "kill",
+    val hibernatePkgs: Set<String> = emptySet(),
+    val protectedApps: Set<String> = emptySet(),
+    /** Keep Wi-Fi on while the screen is off. */
+    val wifiKeep: Boolean = false,
     /** R&D: suspend charger input while the service is on. */
     val rndInputSuspend: Boolean = false,
     val mappedCount: Int = 0,
+    // --- privacy / anti-detection ---
+    val privacy: PrivacyStatus? = null,
+    val privacyBusy: Boolean = false,
+    val privacyError: String? = null,
+    val hideDevOptions: Boolean = false,
+    val devHideApps: Set<String> = emptySet(),
 ) {
     val canAct: Boolean get() = !loading && busy == null
 }

@@ -9,6 +9,26 @@ use crate::engine::apply::{self, Store};
 use std::path::Path;
 use std::sync::Arc;
 
+/// One actionable line for the `applied` event: plan errors first, then the
+/// first per-key failure, then a rejected lock, then the count.
+fn failure_summary(rep: &apply::ApplyReport) -> String {
+    if let Some(e) = rep.errors.first() {
+        return e.clone();
+    }
+    if let Some(r) = rep.results.iter().find(|r| r.error.is_some()) {
+        let e = r.error.as_deref().unwrap_or_default();
+        return format!("{}: {e}", r.key);
+    }
+    if let Some(l) = rep
+        .locked
+        .iter()
+        .find(|l| l.reason.starts_with("write rejected"))
+    {
+        return format!("{}: {}", l.key, l.reason);
+    }
+    format!("{} write(s) failed", rep.failed)
+}
+
 pub struct EngineApplier {
     store: Store,
     bridge: Arc<Bridge>,
@@ -25,7 +45,21 @@ impl EngineApplier {
 
 impl EngineDriver for EngineApplier {
     fn active(&mut self) -> Option<String> {
-        self.store.load_state().active
+        match self.store.load_state_strict() {
+            Ok(Some(state)) => state.active,
+            Ok(None) => None,
+            Err(e) => {
+                // A corrupt state file must fail closed: pretend a profile
+                // is active so the worker's exit cleanup attempts the stock
+                // restore instead of silently leaving the device tuned.
+                crate::logging::write(
+                    crate::logging::Level::Warn,
+                    "state",
+                    &format!("state.json is corrupt ({e}); scheduling restore"),
+                );
+                Some("<corrupt>".into())
+            }
+        }
     }
 
     fn apply(&mut self, profile_id: &str, reconcile: bool) -> Outcome {
@@ -36,7 +70,7 @@ impl EngineDriver for EngineApplier {
         let Some(profile) = files.profiles.iter().find(|p| p.id == profile_id) else {
             return Outcome::err(format!("unknown profile '{profile_id}'"));
         };
-        match apply::apply_with_pass2(&self.store, profile, reconcile) {
+        match apply::apply_with_pass2(&self.store, profile, reconcile, None) {
             Ok(rep) => {
                 // Per-key detail for debugging: failed writes are warnings,
                 // transient readback mismatches and locked keys stay Debug.
@@ -85,13 +119,14 @@ impl EngineDriver for EngineApplier {
                 let applied = rep.wrote > 0
                     || rep.unchanged > 0
                     || (crate::engine::probe::allow_env_overrides() && !hard_rejected);
+                let ok = rep.ok && applied;
                 Outcome {
-                    ok: rep.ok && applied,
+                    ok,
                     applied,
                     wrote: rep.wrote,
                     verified: rep.verified,
                     failed: rep.failed,
-                    error: None,
+                    error: (!ok).then(|| failure_summary(&rep)),
                 }
             }
             Err(e) => Outcome::err(e),

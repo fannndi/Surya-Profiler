@@ -116,7 +116,13 @@ pub fn claim_instance(state_dir: &Path) -> Result<InstanceGuard, String> {
     Ok(InstanceGuard { path, lock })
 }
 
-pub fn ensure_no_daemon(state_dir: &Path) -> Result<(), String> {
+/// Claims the single-writer lock for a CLI operation and returns the guard.
+///
+/// The caller MUST keep the returned guard alive until its writes/restores
+/// finish. Releasing it first (as the old `Result<()>` version did) is a
+/// TOCTOU hole: a service start could acquire the lock and apply a profile
+/// while the CLI was still writing.
+pub fn ensure_no_daemon(state_dir: &Path) -> Result<InstanceGuard, String> {
     let (lock, lock_path) = open_lock(state_dir)?;
     try_exclusive(&lock, &lock_path)?;
     if let Some(pid) = running_pid(state_dir) {
@@ -126,8 +132,10 @@ pub fn ensure_no_daemon(state_dir: &Path) -> Result<(), String> {
             ));
         }
     }
-    // Dropping the file releases the probe lock; daemon.lock stays on disk.
-    Ok(())
+    Ok(InstanceGuard {
+        path: pid_file(state_dir),
+        lock,
+    })
 }
 
 #[cfg(test)]

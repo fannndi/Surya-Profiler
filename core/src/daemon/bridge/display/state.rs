@@ -29,7 +29,13 @@ impl DisplayState {
 }
 
 /// Reconciles the desired preset; returns true when persisted state changed.
-pub(crate) fn sync(st: &mut DisplayState, desired_raw: &str) -> bool {
+/// The persistence callback is
+/// invoked after the original capture and before the device write, so a
+/// crash cannot adopt our own preset as the user's original.
+pub(crate) fn sync_with<F>(st: &mut DisplayState, desired_raw: &str, mut persist: F) -> bool
+where
+    F: FnMut(&DisplayState) -> Result<(), String>,
+{
     let desired = match presets::canonical(desired_raw) {
         Some(v) => v,
         None => {
@@ -82,6 +88,14 @@ pub(crate) fn sync(st: &mut DisplayState, desired_raw: &str) -> bool {
             return false;
         };
         st.original = Some(original);
+        // Write-ahead: the restore point must be durable before the first
+        // device write. Otherwise a crash leaves our preset as the "stock"
+        // value on the next start (wm overrides survive a reboot).
+        if let Err(e) = persist(st) {
+            warn(format!("display capture persist failed: {e}"));
+            st.original = None;
+            return false;
+        }
     }
     let Some(p) = presets::find(desired) else {
         return false;
@@ -92,6 +106,9 @@ pub(crate) fn sync(st: &mut DisplayState, desired_raw: &str) -> bool {
             info(format!("display: {size} @ {}dpi ({})", p.density, p.id));
             st.applied = Some(desired.to_string());
             st.verified = true;
+            // Best effort: the capture is already durable; losing the
+            // `applied` marker only causes a re-apply next start.
+            let _ = persist(st);
             true
         }
         Err(e) => {
@@ -101,6 +118,7 @@ pub(crate) fn sync(st: &mut DisplayState, desired_raw: &str) -> bool {
                 if host.restore(&original).is_ok() {
                     st.original = None;
                     st.applied = None;
+                    let _ = persist(st);
                 }
             }
             false
@@ -114,8 +132,29 @@ pub(crate) fn release(st: &mut DisplayState) -> Result<bool, String> {
         return Ok(false);
     }
     let host = Host::detect();
+    if st.verified {
+        if let Some(p) = st.applied.as_deref().and_then(presets::find) {
+            let want = WmSnapshot {
+                size: Some(format!("{}x{}", p.width, p.height)),
+                density: Some(p.density.to_string()),
+            };
+            if host.read().is_some_and(|live| live != want) {
+                warn("display changed by the user/MIUI; leaving the newer value".into());
+                st.applied = None;
+                st.original = None;
+                st.verified = false;
+                return Ok(true);
+            }
+        }
+    }
     let original = st.original.clone().unwrap_or_default();
-    host.restore(&original)?;
+    if let Err(e) = host.restore(&original) {
+        // The device may be half-restored (e.g. size reset, density still
+        // ours). Force the next sync to re-assert or retry instead of
+        // believing the old `verified` flag.
+        st.verified = false;
+        return Err(e);
+    }
     info(format!("display: restored {}", describe(&original)));
     st.applied = None;
     st.original = None;

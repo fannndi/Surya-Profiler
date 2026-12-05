@@ -37,7 +37,9 @@ fallbacks when absent.
 - `doctor --fix-thermal` also rebuilds `/data/vendor/thermal/config` when it
   became a file (chattr → remove → mkdir), then removes foreign ships.
 - `surya-prof clean` releases saver/input-suspend/thermal holds without a
-  running daemon; `restore` runs it as its final step.
+  running daemon; `restore` runs it **first** (a thermal cpufreq cap can
+  otherwise clamp the engine's stock writes and turn a clean stop into a
+  false failure).
 
 ## Filesystem layout
 

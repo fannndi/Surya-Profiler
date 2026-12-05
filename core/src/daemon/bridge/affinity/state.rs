@@ -107,6 +107,9 @@ pub(crate) fn release_with(st: &mut AffinityState, host: &Host) -> Result<bool, 
     let mut released = 0usize;
     let mut first_err: Option<String> = None;
     for rec in st.threads.drain(..) {
+        if proc::read_starttime(host, rec.pid) != Some(rec.starttime) {
+            continue; // pid/tid reused by another process
+        }
         let Some((_, comm)) = proc::threads(host, rec.pid)
             .into_iter()
             .find(|(tid, _)| *tid == rec.tid)
@@ -123,17 +126,17 @@ pub(crate) fn release_with(st: &mut AffinityState, host: &Host) -> Result<bool, 
             continue; // someone else changed it; nothing of ours to undo
         }
         // Restore the full captured mask first. If a narrowed cgroup now
-        // rejects it, fall back to the intersection (or drop when empty).
+        // rejects it, intersect with the *live allowed* mask (not with our
+        // pinned mask, which would be a no-op that reports success).
         let restored = match proc::set_mask(host, rec.pid, rec.tid, rec.old_mask) {
             Ok(()) => true,
             Err(e) => {
-                let clamped = rec.old_mask & current;
-                let ok = if clamped == 0 {
-                    true // nothing we can restore under the new cgroup
-                } else {
-                    clamped != rec.old_mask
-                        && proc::set_mask(host, rec.pid, rec.tid, clamped).is_ok()
-                };
+                let allowed = proc::read_mask(host, rec.pid, rec.tid).unwrap_or(0);
+                let clamped = rec.old_mask & allowed;
+                let ok = clamped != 0
+                    && clamped != rec.new_mask
+                    && clamped != rec.old_mask
+                    && proc::set_mask(host, rec.pid, rec.tid, clamped).is_ok();
                 if !ok && first_err.is_none() {
                     first_err = Some(e);
                 }

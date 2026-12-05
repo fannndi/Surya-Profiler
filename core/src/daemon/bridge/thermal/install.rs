@@ -38,9 +38,10 @@ pub(crate) fn remove_owned() -> bool {
     if !marker.exists() && !map_contains_owned() {
         return true;
     }
-    if marker.exists() && map.exists() && !map_contains_owned() {
-        return false;
-    }
+    // The marker is our ownership claim. If another tool replaced the map
+    // while the marker is present, release must still remove it: otherwise
+    // Service OFF can never complete and `doctor --fix-thermal` would skip
+    // the canonical `thermal-map.conf` by filename alone.
     if map.exists() {
         let _ = fs::remove_file(&map);
         if map.exists() {

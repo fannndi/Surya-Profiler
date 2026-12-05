@@ -8,19 +8,15 @@
 //! is impossible; still, a parse failure keeps the previous config and is
 //! reported, never fatal.
 //!
-//! Schema 2 is intentionally tiny: service flags, the universal base, the
-//! per-app mapping, the automatic thermal takeover, the opt-in R&D
-//! input-suspend switch and the opt-in Game thread placement. Everything the
-//! app does not need is ignored (old schema-1 keys disappear on the first app
-//! write).
+//! Schema 3 keeps the schema-2 surface and adds opt-in battery care:
+//! temperature/drain alerts, the animation-scale hold and background-app
+//! hibernation. Everything the app does not need is ignored (old schema-1
+//! keys disappear on the first app write).
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::collections::{BTreeMap, BTreeSet};
 
-pub const SCHEMA: u32 = 2;
+pub const SCHEMA: u32 = 3;
 
 fn default_true() -> bool {
     true
@@ -32,6 +28,22 @@ fn default_base() -> String {
 
 fn default_display_scale() -> String {
     "off".into()
+}
+
+fn default_temp_warn_c() -> f32 {
+    45.0
+}
+
+fn default_drain_rate() -> f32 {
+    1.5
+}
+
+fn default_hibernate_min() -> u64 {
+    5
+}
+
+fn default_hibernate_mode() -> String {
+    "kill".into()
 }
 
 /// Profile ids the engine ships. `sleep` is automatic; the rest are the
@@ -85,6 +97,47 @@ pub struct DaemonConfig {
     /// Daemon log level (`error|warn|info|debug`); None = env/default.
     #[serde(default)]
     pub log_level: Option<String>,
+    /// Per-app developer-options spoof (default off). Only the packages in
+    /// `dev_hide_apps` are affected, and only while they are in front.
+    #[serde(default)]
+    pub hide_dev_options: bool,
+    /// Packages whose foreground presence makes Developer options / adb read
+    /// as off. Restored on leave, lock, screen-off and Service OFF.
+    #[serde(default)]
+    pub dev_hide_apps: BTreeSet<String>,
+    /// Read-only battery temperature warning (notify when the limit is hit).
+    #[serde(default)]
+    pub temp_warn: bool,
+    /// Warning threshold in °C; the warning clears 3 °C below it.
+    #[serde(default = "default_temp_warn_c")]
+    pub temp_warn_c: f32,
+    /// Screen-off drain report + high-drain notification.
+    #[serde(default)]
+    pub drain_alert: bool,
+    /// High-drain threshold in %/h.
+    #[serde(default = "default_drain_rate")]
+    pub drain_alert_rate: f32,
+    /// Optional system animation scale: `off`, `75`, `50`.
+    #[serde(default = "default_display_scale")]
+    pub animation_scale: String,
+    /// Opt-in background-app hibernation after screen-off.
+    #[serde(default)]
+    pub hibernate_apps: bool,
+    /// Minutes of screen-off before hibernation runs.
+    #[serde(default = "default_hibernate_min")]
+    pub hibernate_min: u64,
+    /// `kill` (background processes only) or `stop` (force-stop).
+    #[serde(default = "default_hibernate_mode")]
+    pub hibernate_mode: String,
+    /// Keep Wi-Fi on while the screen is off (only if it was on at screen-off).
+    #[serde(default)]
+    pub wifi_keep: bool,
+    /// Packages to hibernate; empty means the feature does nothing.
+    #[serde(default)]
+    pub hibernate_pkgs: BTreeSet<String>,
+    /// Apps never hibernated even when they are in the selected list.
+    #[serde(default)]
+    pub protected_apps: BTreeSet<String>,
 }
 
 fn default_schema() -> u32 {
@@ -106,6 +159,19 @@ impl Default for DaemonConfig {
             app_downscale: BTreeMap::new(),
             display_scale: default_display_scale(),
             log_level: None,
+            hide_dev_options: false,
+            dev_hide_apps: BTreeSet::new(),
+            temp_warn: false,
+            temp_warn_c: default_temp_warn_c(),
+            drain_alert: false,
+            drain_alert_rate: default_drain_rate(),
+            animation_scale: default_display_scale(),
+            hibernate_apps: false,
+            hibernate_min: default_hibernate_min(),
+            hibernate_mode: default_hibernate_mode(),
+            wifi_keep: false,
+            hibernate_pkgs: BTreeSet::new(),
+            protected_apps: BTreeSet::new(),
         }
     }
 }
@@ -125,103 +191,9 @@ impl DaemonConfig {
     }
 }
 
-/// Cached config file with change detection.
-pub struct ConfigFile {
-    path: PathBuf,
-    cached: DaemonConfig,
-    stamp: Option<SystemTime>,
-    len: u64,
-}
+mod file;
 
-impl ConfigFile {
-    /// Loads the file; on any failure returns defaults + the error reason.
-    pub fn load(path: &Path) -> (Self, Option<String>) {
-        match fs::read_to_string(path) {
-            Ok(raw) => match serde_json::from_str::<DaemonConfig>(&raw) {
-                Ok(cfg) if cfg.schema <= SCHEMA => (
-                    ConfigFile {
-                        path: path.to_path_buf(),
-                        cached: cfg,
-                        stamp: mtime(path),
-                        len: raw.len() as u64,
-                    },
-                    None,
-                ),
-                Ok(cfg) => (
-                    ConfigFile {
-                        path: path.to_path_buf(),
-                        cached: DaemonConfig::fail_closed(),
-                        stamp: mtime(path),
-                        len: 0,
-                    },
-                    Some(format!(
-                        "config schema {} is newer than {SCHEMA}",
-                        cfg.schema
-                    )),
-                ),
-                Err(e) => (
-                    ConfigFile {
-                        path: path.to_path_buf(),
-                        cached: DaemonConfig::fail_closed(),
-                        stamp: mtime(path),
-                        len: 0,
-                    },
-                    Some(format!("config parse: {e}")),
-                ),
-            },
-            Err(e) => (
-                ConfigFile {
-                    path: path.to_path_buf(),
-                    cached: DaemonConfig::fail_closed(),
-                    stamp: None,
-                    len: 0,
-                },
-                Some(format!("config read: {e}")),
-            ),
-        }
-    }
-
-    pub fn get(&self) -> &DaemonConfig {
-        &self.cached
-    }
-
-    /// True (and reload) when the file's mtime/size changed since last read.
-    pub fn reload_if_changed(&mut self) -> bool {
-        let stamp = mtime(&self.path);
-        if stamp == self.stamp && stamp.is_none() {
-            return false; // file still absent
-        }
-        let len = fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
-        if stamp == self.stamp && len == self.len {
-            return false;
-        }
-        self.reload()
-    }
-
-    /// Unconditional reload — used by the explicit `config_changed` hint so
-    /// a write can never be missed by mtime granularity. A parse failure
-    /// keeps the previous good config (reported, never fatal).
-    pub fn reload(&mut self) -> bool {
-        let Ok(raw) = fs::read_to_string(&self.path) else {
-            return false; // transient (mid-rename) — retry next tick
-        };
-        match serde_json::from_str::<DaemonConfig>(&raw) {
-            Ok(cfg) if cfg.schema <= SCHEMA => {
-                self.cached = cfg;
-                self.stamp = mtime(&self.path);
-                self.len = raw.len() as u64;
-                true
-            }
-            // Keep the last known-good config on a parse error or a newer
-            // schema; never downgrade a future file into today's defaults.
-            Ok(_) | Err(_) => false,
-        }
-    }
-}
-
-fn mtime(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).ok().and_then(|m| m.modified().ok())
-}
+pub use file::ConfigFile;
 
 impl DaemonConfig {
     /// Validated app map: unknown profile ids are dropped so a typo (or a

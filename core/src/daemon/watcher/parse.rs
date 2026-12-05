@@ -54,5 +54,20 @@ pub fn parse_fg_line(line: &str) -> Option<(f64, String)> {
     None
 }
 
+/// `... am_proc_start: [user, pid, uid, process, type, {component}]`
+/// (process may carry a `:remote` suffix; the package is the signal).
+pub fn parse_proc_line(line: &str) -> Option<(f64, String)> {
+    let epoch = line_epoch(line)?;
+    let idx = line.find("am_proc_start: [")?;
+    let rest = &line[idx + "am_proc_start: [".len()..];
+    let process = rest.split(',').nth(3)?.trim();
+    let pkg = process.split(':').next()?.trim();
+    if pkg.is_empty() {
+        None
+    } else {
+        Some((epoch, pkg.to_string()))
+    }
+}
+
 /// Restart backoff for a dead stream (matches the old Java-side policy).
 pub const RESTART_BACKOFF: Duration = Duration::from_secs(10);

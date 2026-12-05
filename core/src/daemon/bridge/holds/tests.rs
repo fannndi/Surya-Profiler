@@ -129,3 +129,45 @@ fn persisted_input_suspend_hold_keeps_its_restore_point() {
     assert!(matches!(action, InputSuspendAction::Keep));
     assert_eq!(next.input_suspend_saved.as_deref(), Some("0"));
 }
+
+#[test]
+fn dev_options_capture_restore_roundtrip() {
+    let live = DevOptionsSaved {
+        development_settings: Some("1".into()),
+        adb: Some("1".into()),
+        adb_wifi: Some("0".into()),
+    };
+    let (held, action) = Holds::default().request_dev_options(live.clone(), true);
+    assert!(held.dev_options_held);
+    assert_eq!(held.dev_options_saved, live);
+    assert!(matches!(action, DevOptionsAction::Engage));
+
+    let (kept, action) = held.request_dev_options(
+        DevOptionsSaved {
+            development_settings: Some("0".into()),
+            adb: Some("0".into()),
+            adb_wifi: Some("0".into()),
+        },
+        true,
+    );
+    assert!(kept.dev_options_held);
+    assert!(matches!(action, DevOptionsAction::Keep));
+
+    let (released, action) = held.request_dev_options(DevOptionsSaved::default(), false);
+    assert!(!released.dev_options_held);
+    assert_eq!(released.dev_options_saved, DevOptionsSaved::default());
+    assert!(matches!(action, DevOptionsAction::Restore(saved) if saved == live));
+}
+
+#[test]
+fn dev_options_already_off_is_a_capture_only_hold() {
+    let live = DevOptionsSaved {
+        development_settings: Some("0".into()),
+        adb: None,
+        adb_wifi: Some("0".into()),
+    };
+    let (held, action) = Holds::default().request_dev_options(live.clone(), true);
+    assert!(held.dev_options_held);
+    assert_eq!(held.dev_options_saved, live);
+    assert!(matches!(action, DevOptionsAction::Keep));
+}

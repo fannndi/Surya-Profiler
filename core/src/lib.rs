@@ -18,6 +18,7 @@ pub mod diagnose;
 pub mod engine;
 pub mod logging;
 pub mod platform;
+pub mod privacy;
 
 /// Default profile set, bundled in the binary and mirrored in assets.
 pub const DEFAULT_PROFILES_JSON: &str = include_str!("../profiles.json");

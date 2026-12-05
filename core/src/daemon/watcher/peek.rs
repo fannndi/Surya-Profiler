@@ -3,10 +3,16 @@
 use super::*;
 
 pub fn peek_fg() -> Option<String> {
-    peek_fg_logcat().or_else(peek_fg_dumpsys)
+    // A ring-buffer line from up to a minute ago can name the previous app
+    // (e.g. YouTube before returning Home). Prefer a very recent line; if
+    // none, ask the authoritative activity stack, then fall back to the
+    // older line only when dumpsys is unavailable.
+    peek_fg_logcat(5.0)
+        .or_else(peek_fg_dumpsys)
+        .or_else(|| peek_fg_logcat(MAX_PEEK_AGE_S))
 }
 
-fn peek_fg_logcat() -> Option<String> {
+fn peek_fg_logcat(max_age_s: f64) -> Option<String> {
     let out = crate::platform::run(
         &logcat_bin(),
         &[
@@ -28,7 +34,7 @@ fn peek_fg_logcat() -> Option<String> {
     let now = now_epoch();
     text.lines()
         .filter_map(parse_fg_line)
-        .rfind(|(epoch, _)| is_fresh(*epoch, now))
+        .rfind(|(epoch, _)| is_fresh(*epoch, now) && now - *epoch <= max_age_s)
         .map(|(_, pkg)| pkg)
 }
 

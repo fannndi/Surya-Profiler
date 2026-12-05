@@ -10,6 +10,17 @@ import com.suryaprofiler.core.parseProfiles
 import com.suryaprofiler.dynamic.DaemonLink
 import com.suryaprofiler.dynamic.DynamicProfileConfig
 import com.suryaprofiler.dynamic.DynamicProfileState
+import com.suryaprofiler.dynamic.animationScaleFlow
+import com.suryaprofiler.dynamic.drainAlertFlow
+import com.suryaprofiler.dynamic.drainAlertRateFlow
+import com.suryaprofiler.dynamic.hibernateAppsFlow
+import com.suryaprofiler.dynamic.hibernateMinFlow
+import com.suryaprofiler.dynamic.hibernateModeFlow
+import com.suryaprofiler.dynamic.hibernatePkgsFlow
+import com.suryaprofiler.dynamic.protectedAppsFlow
+import com.suryaprofiler.dynamic.tempWarnCFlow
+import com.suryaprofiler.dynamic.tempWarnFlow
+import com.suryaprofiler.dynamic.wifiKeepFlow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -86,6 +97,51 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         viewModelScope.launch {
+            config.hideDevOptionsFlow.collect { v ->
+                _state.update { it.copy(hideDevOptions = v) }
+            }
+        }
+        viewModelScope.launch {
+            config.devHideAppsFlow.collect { v ->
+                _state.update { it.copy(devHideApps = v) }
+            }
+        }
+        viewModelScope.launch {
+            config.tempWarnFlow.collect { v -> _state.update { it.copy(tempWarn = v) } }
+        }
+        viewModelScope.launch {
+            config.tempWarnCFlow.collect { v -> _state.update { it.copy(tempWarnC = v) } }
+        }
+        viewModelScope.launch {
+            config.drainAlertFlow.collect { v -> _state.update { it.copy(drainAlert = v) } }
+        }
+        viewModelScope.launch {
+            config.drainAlertRateFlow.collect { v ->
+                _state.update { it.copy(drainAlertRate = v) }
+            }
+        }
+        viewModelScope.launch {
+            config.animationScaleFlow.collect { v -> _state.update { it.copy(animationScale = v) } }
+        }
+        viewModelScope.launch {
+            config.hibernateAppsFlow.collect { v -> _state.update { it.copy(hibernateApps = v) } }
+        }
+        viewModelScope.launch {
+            config.hibernateMinFlow.collect { v -> _state.update { it.copy(hibernateMin = v) } }
+        }
+        viewModelScope.launch {
+            config.hibernateModeFlow.collect { v -> _state.update { it.copy(hibernateMode = v) } }
+        }
+        viewModelScope.launch {
+            config.hibernatePkgsFlow.collect { v -> _state.update { it.copy(hibernatePkgs = v) } }
+        }
+        viewModelScope.launch {
+            config.protectedAppsFlow.collect { v -> _state.update { it.copy(protectedApps = v) } }
+        }
+        viewModelScope.launch {
+            config.wifiKeepFlow.collect { v -> _state.update { it.copy(wifiKeep = v) } }
+        }
+        viewModelScope.launch {
             DynamicProfileState.running.collect { v -> _state.update { it.copy(serviceRunning = v) } }
         }
         viewModelScope.launch {
@@ -96,12 +152,12 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
                 // the service switched profile in the background while this
                 // screen is open -> keep status + plans fresh
                 val cur = _state.value.status?.active
-                if (id != null && id != cur && _state.value.busy == null) {
-                    // Plans are profile-derived, not profile-state-derived;
-                    // refreshing them here cost 3 extra `su` calls per app
-                    // switch. Only the live status needs updating.
-                    runCatching { Tuner.status() }.onSuccess { st ->
-                        _state.update { it.copy(status = st) }
+                if (id != cur) {
+                    // Mirror the fresh daemon event instead of probing the
+                    // device with a root CLI call on every app switch (the
+                    // VM can be alive while the Activity is stopped).
+                    _state.update {
+                        it.copy(status = it.status?.copy(active = id))
                     }
                 }
             }
@@ -110,7 +166,17 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Quiet status refresh (on resume) — no deploy, no plans, no spinner. */
     fun refreshLight() {
-        if (_state.value.loading || _state.value.busy != null) return
+        if (_state.value.busy != null) return
+        // First launch before the APatch grant: deploy failed, the snackbar
+        // was dismissed, and the cards are empty. ON_RESUME must retry the
+        // deploy, not only probe a binary that is still missing.
+        if (_state.value.loading ||
+            _state.value.cards.isEmpty() ||
+            _state.value.error != null
+        ) {
+            if (!_state.value.loading) refresh()
+            return
+        }
         maybeStartService()
         viewModelScope.launch(Dispatchers.IO) {
             runCatching { Tuner.status() }

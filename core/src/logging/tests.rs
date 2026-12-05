@@ -6,6 +6,7 @@ fn test_logger(level: Level) -> Logger {
         level: AtomicU8::new(level as u8),
         ring: Mutex::new(VecDeque::new()),
         sink: Mutex::new(None),
+        stderr_tx: None,
     }
 }
 

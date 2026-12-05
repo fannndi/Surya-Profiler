@@ -46,6 +46,9 @@ class DynamicProfileViewModel(app: Application) : AndroidViewModel(app) {
         loadApps()
     }
 
+    /** Reload the installed-app list (new install/uninstall/rename). */
+    fun refreshApps() = loadApps()
+
     fun setQuery(q: String) = _state.update { it.copy(query = q) }
 
     /** null profileId removes the mapping. */
@@ -72,7 +75,8 @@ class DynamicProfileViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadApps() {
         viewModelScope.launch {
             _state.update { it.copy(loading = true) }
-            val apps = withContext(Dispatchers.IO) {
+            val apps = runCatching {
+                withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
                 val pm = app.packageManager
                 val seen = HashSet<String>()
@@ -102,7 +106,11 @@ class DynamicProfileViewModel(app: Application) : AndroidViewModel(app) {
                     val isSystem = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
                     if (!isSystem) add(ai)
                 }
-                entries.sortedBy { it.label.lowercase() }
+                    entries.sortedBy { it.label.lowercase() }
+                }
+            }.getOrElse {
+                android.util.Log.w("SuryaProfiler", "app list load failed: $it")
+                emptyList()
             }
             _state.update { it.copy(apps = apps, loading = false) }
         }

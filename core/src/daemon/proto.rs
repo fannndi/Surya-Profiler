@@ -12,10 +12,13 @@ use crate::daemon::config::DaemonConfig;
 use crate::daemon::power::{PowerBucket, PowerSample, PowerSnapshot};
 use crate::daemon::stats::StatEntry;
 use crate::engine::env::EnvSnapshot;
+use crate::engine::insight::{
+    BatteryHealthSnapshot, CpuNowSnapshot, TopDrainSnapshot, WakeupSnapshot,
+};
 use serde::{Deserialize, Serialize};
 
 /// Protocol version — bumped on breaking changes; the app checks `hello`.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 // --- commands (app -> daemon) ----------------------------------------------
 
@@ -49,6 +52,13 @@ pub enum Command {
     },
     /// Clear power history + all-time peaks (user action).
     PowerClear,
+    /// On-demand read-only insight snapshot (`wakeups`, `topdrain`, `cpunow`,
+    /// `battery`). `mark` saves a wakeup baseline instead of returning one.
+    Insight {
+        kind: String,
+        #[serde(default)]
+        mark: bool,
+    },
     /// Graceful shutdown (service destroyed on purpose).
     Shutdown,
     /// Liveness check -> `pong`.
@@ -86,6 +96,10 @@ pub enum Event {
         wrote: usize,
         verified: usize,
         failed: usize,
+        /// First concrete failure (plan error / rejected key), so the app can
+        /// show *why* an apply failed instead of only a count.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
         ms: u64,
         settle_ms: u64,
     },
@@ -94,6 +108,25 @@ pub enum Event {
     /// Environment sample (battery / thermal / GPU busy) — emitted on change.
     /// Boxed: EnvSnapshot outgrew the other variants (clippy).
     Env { env: Box<EnvSnapshot> },
+    /// Kernel wakeup-source snapshot (read-only, on demand).
+    Wakeups { snapshot: Box<WakeupSnapshot> },
+    /// `dumpsys batterystats` top-drain snapshot (read-only, on demand).
+    TopDrain { snapshot: Box<TopDrainSnapshot> },
+    /// `/proc` CPU-use snapshot over ~2 s (read-only, on demand).
+    CpuNow { snapshot: Box<CpuNowSnapshot> },
+    /// `dumpsys battery` health snapshot (read-only, on demand).
+    Battery {
+        snapshot: Box<BatteryHealthSnapshot>,
+    },
+    /// A threshold crossed (temperature / screen-off drain). The app owns
+    /// the notification; `notify=false` means "record it only".
+    Alert {
+        kind: String,
+        title: String,
+        body: String,
+        #[serde(default)]
+        notify: bool,
+    },
     /// Power history reply for `cmd: power` (boxed: window + peaks).
     Power { snapshot: Box<PowerSnapshot> },
     /// Live power sample while a Power screen is watching.

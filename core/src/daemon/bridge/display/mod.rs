@@ -10,9 +10,12 @@ mod presets;
 mod state;
 mod wm;
 
-pub(crate) use state::{release, sync, DisplayState};
+pub(crate) use state::{release, sync_with, DisplayState};
 
-/// Sync from the daemon bridge context.
-pub(crate) fn sync_ctx(st: &mut DisplayState, ctx: &SyncCtx) -> bool {
-    sync(st, &ctx.display_scale)
+/// Sync with a write-ahead persistence callback.
+pub(crate) fn sync_ctx_with<F>(st: &mut DisplayState, ctx: &SyncCtx, persist: F) -> bool
+where
+    F: FnMut(&DisplayState) -> Result<(), String>,
+{
+    sync_with(st, &ctx.display_scale, persist)
 }

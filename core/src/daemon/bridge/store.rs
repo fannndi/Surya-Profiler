@@ -12,24 +12,19 @@ impl Bridge {
     ) -> Arc<Bridge> {
         let holds_path = state_dir.join("holds.json");
         let affinity_path = state_dir.join("affinity.json");
+        let animation_path = state_dir.join("animation.json");
         let downscale_path = state_dir.join("downscale.json");
         let display_path = state_dir.join("display.json");
         let holds_missing = !holds_path.exists();
         let loaded_holds = read_holds_file(&holds_path);
         let holds_load_error = loaded_holds.as_ref().err().cloned();
         let holds = loaded_holds.unwrap_or_default();
-        let affinity = fs::read_to_string(&affinity_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<affinity::AffinityState>(&s).ok())
-            .unwrap_or_default();
-        let downscale = fs::read_to_string(&downscale_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<downscale::DownscaleState>(&s).ok())
-            .unwrap_or_default();
-        let display = fs::read_to_string(&display_path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<display::DisplayState>(&s).ok())
-            .unwrap_or_default();
+        let affinity: affinity::AffinityState = load_side(&affinity_path, "affinity", &publisher);
+        let animation: animation::AnimationState =
+            load_side(&animation_path, "animation", &publisher);
+        let downscale: downscale::DownscaleState =
+            load_side(&downscale_path, "downscale", &publisher);
+        let display: display::DisplayState = load_side(&display_path, "display", &publisher);
         let live_thermal_takeover = thermal::marker_exists()
             || thermal::map_contains_owned()
             || thermal::read_i32(&thermal::sconfig_path()).is_some_and(thermal::is_custom_index);
@@ -48,7 +43,11 @@ impl Bridge {
                 "bridge: holds state is missing/corrupt while a thermal takeover is live; refusing new thermal writes until release",
             );
         }
-        if holds.saver_held || holds.input_suspend_held || holds.thermal_held {
+        if holds.saver_held
+            || holds.input_suspend_held
+            || holds.thermal_held
+            || holds.dev_options_held
+        {
             publisher.log("bridge: recovered holds from previous run");
         }
         if affinity.active() {
@@ -64,6 +63,12 @@ impl Bridge {
                 downscale.apps.len()
             ));
         }
+        if animation.active() {
+            publisher.log(&format!(
+                "bridge: recovered animation preset {:?}",
+                animation.applied.as_deref().unwrap_or("?")
+            ));
+        }
         if display.active() {
             publisher.log(&format!(
                 "bridge: recovered display preset {:?}",
@@ -73,13 +78,17 @@ impl Bridge {
         let bridge = Arc::new(Bridge {
             holds_path,
             affinity_path,
+            animation_path,
             downscale_path,
             display_path,
             publisher,
+            holds_cache: Mutex::new(HoldsInfo::default()),
             state: Mutex::new(State {
                 thermal_refresh_pending: holds.thermal_held,
                 thermal_retry: Default::default(),
                 affinity,
+                animation,
+                wifi: Default::default(),
                 downscale,
                 display,
                 holds,
@@ -102,6 +111,8 @@ impl Bridge {
             saver_saved: st.holds.saver_saved,
             input_suspend_held: st.holds.input_suspend_held,
             input_suspend_saved: st.holds.input_suspend_saved.clone(),
+            dev_options_held: st.holds.dev_options_held,
+            dev_options_saved: st.holds.dev_options_saved.clone(),
             thermal_held: st.holds.thermal_held,
             thermal_saved_sconfig: st.holds.thermal_saved_sconfig,
             thermal_profile: st.holds.thermal_profile.clone(),
@@ -117,7 +128,16 @@ impl Bridge {
     /// Persists the thread-placement state (`affinity.json`), separately from
     /// `holds.json` because a game can own a dozen per-tid restore points.
     pub(crate) fn persist_affinity(&self, st: &State) -> Result<(), String> {
-        let result = self.persist_json(&self.affinity_path, &st.affinity);
+        self.persist_affinity_state(&st.affinity)
+    }
+
+    /// Write-ahead variant used by the sync modules: persist the capture
+    /// before any device write.
+    pub(crate) fn persist_affinity_state(
+        &self,
+        state: &affinity::AffinityState,
+    ) -> Result<(), String> {
+        let result = self.persist_json(&self.affinity_path, state);
         if let Err(e) = &result {
             self.log_event(format!("affinity state persistence failed: {e}"));
         }
@@ -126,16 +146,46 @@ impl Bridge {
 
     /// Persists per-app render-scale holds (`downscale.json`).
     pub(crate) fn persist_downscale(&self, st: &State) -> Result<(), String> {
-        let result = self.persist_json(&self.downscale_path, &st.downscale);
+        self.persist_downscale_state(&st.downscale)
+    }
+
+    pub(crate) fn persist_downscale_state(
+        &self,
+        state: &downscale::DownscaleState,
+    ) -> Result<(), String> {
+        let result = self.persist_json(&self.downscale_path, state);
         if let Err(e) = &result {
             self.log_event(format!("render-scale state persistence failed: {e}"));
         }
         result
     }
 
+    /// Persists the animation-scale original/preset (`animation.json`).
+    pub(crate) fn persist_animation(&self, st: &State) -> Result<(), String> {
+        self.persist_animation_state(&st.animation)
+    }
+
+    pub(crate) fn persist_animation_state(
+        &self,
+        state: &animation::AnimationState,
+    ) -> Result<(), String> {
+        let result = self.persist_json(&self.animation_path, state);
+        if let Err(e) = &result {
+            self.log_event(format!("animation state persistence failed: {e}"));
+        }
+        result
+    }
+
     /// Persists the global display original/preset (`display.json`).
     pub(crate) fn persist_display(&self, st: &State) -> Result<(), String> {
-        let result = self.persist_json(&self.display_path, &st.display);
+        self.persist_display_state(&st.display)
+    }
+
+    pub(crate) fn persist_display_state(
+        &self,
+        state: &display::DisplayState,
+    ) -> Result<(), String> {
+        let result = self.persist_json(&self.display_path, state);
         if let Err(e) = &result {
             self.log_event(format!("display state persistence failed: {e}"));
         }
@@ -144,6 +194,34 @@ impl Bridge {
 
     fn persist_json<T: serde::Serialize>(&self, path: &Path, value: &T) -> Result<(), String> {
         write_json_atomic(path, value)
+    }
+}
+
+/// Side-hold state with visible recovery. A corrupt/missing ledger cannot
+/// reconstruct the user's original; log it instead of silently pretending
+/// the surface was never active (which would let the next sync recapture
+/// our own value as the "original").
+fn load_side<T>(path: &Path, label: &str, publisher: &Publisher) -> T
+where
+    T: serde::de::DeserializeOwned + Default,
+{
+    match fs::read_to_string(path) {
+        Ok(text) => match serde_json::from_str::<T>(&text) {
+            Ok(value) => value,
+            Err(e) => {
+                publisher.log(&format!(
+                    "bridge: {label} state is corrupt ({e}); starting empty"
+                ));
+                T::default()
+            }
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => T::default(),
+        Err(e) => {
+            publisher.log(&format!(
+                "bridge: {label} state read failed ({e}); starting empty"
+            ));
+            T::default()
+        }
     }
 }
 
@@ -156,6 +234,8 @@ fn read_holds_file(path: &Path) -> Result<Holds, String> {
         saver_saved: file.saver_saved,
         input_suspend_held: file.input_suspend_held,
         input_suspend_saved: file.input_suspend_saved,
+        dev_options_held: file.dev_options_held,
+        dev_options_saved: file.dev_options_saved,
         thermal_held: file.thermal_held,
         thermal_saved_sconfig: file.thermal_saved_sconfig,
         thermal_profile: file.thermal_profile,

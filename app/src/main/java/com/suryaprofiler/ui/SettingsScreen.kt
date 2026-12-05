@@ -1,8 +1,6 @@
 package com.suryaprofiler.ui
 
 import android.os.PowerManager
-import android.provider.Settings
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -20,7 +18,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -37,12 +34,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import com.suryaprofiler.core.PrivacyStatus
 import com.suryaprofiler.core.Status
 
 /**
- * Settings: permissions/background checklist plus the R&D input-suspend
- * switch. Turning the service off (on Home/tile) restores stock; there is no
- * backup/guards/charging/bridge configuration anymore.
+ * Settings: permissions/background checklist, the privacy system-mod card
+ * (FLAG_SECURE + developer-options spoof) and the R&D switches. Turning the
+ * service off (on Home/tile) restores stock; the system mod is separate.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,8 +55,43 @@ fun SettingsScreen(
     onThreadAffinity: (Boolean) -> Unit,
     displayScale: String,
     onDisplayScale: (String) -> Unit,
+    tempWarn: Boolean,
+    tempWarnC: Float,
+    onTempWarn: (Boolean) -> Unit,
+    onTempWarnC: (Float) -> Unit,
+    drainAlert: Boolean,
+    drainAlertRate: Float,
+    onDrainAlert: (Boolean) -> Unit,
+    onDrainAlertRate: (Float) -> Unit,
+    animationScale: String,
+    onAnimationScale: (String) -> Unit,
+    hibernateApps: Boolean,
+    onHibernateApps: (Boolean) -> Unit,
+    hibernateMin: Int,
+    onHibernateMin: (Int) -> Unit,
+    hibernateMode: String,
+    onHibernateMode: (String) -> Unit,
+    hibernatePkgs: Set<String>,
+    onHibernatePkgs: (Set<String>) -> Unit,
+    protectedApps: Set<String>,
+    onProtectedApps: (Set<String>) -> Unit,
+    wifiKeep: Boolean,
+    onWifiKeep: (Boolean) -> Unit,
     rndInputSuspend: Boolean,
     onRndInputSuspend: (Boolean) -> Unit,
+    privacy: PrivacyStatus?,
+    privacyBusy: Boolean,
+    privacyError: String?,
+    hideDevOptions: Boolean,
+    devHideApps: Set<String>,
+    onPrivacyInstall: () -> Unit,
+    onPrivacyRemove: () -> Unit,
+    onPrivacyApply: () -> Unit,
+    onPrivacyUnapply: () -> Unit,
+    onPrivacyReboot: () -> Unit,
+    onHideDevOptions: (Boolean) -> Unit,
+    onDevHideApps: (Set<String>) -> Unit,
+    onPrivacyRefresh: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -74,7 +107,10 @@ fun SettingsScreen(
                 ?.isIgnoringBatteryOptimizations(context.packageName)
         }.getOrNull()
     }
-    LaunchedEffect(Unit) { refreshBattery() }
+    LaunchedEffect(Unit) {
+        refreshBattery()
+        onPrivacyRefresh()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshBattery() }
 
     Scaffold(
@@ -129,6 +165,20 @@ fun SettingsScreen(
                     )
                 }
             }
+            PrivacyCard(
+                privacy = privacy,
+                privacyBusy = privacyBusy,
+                privacyError = privacyError,
+                hideDevOptions = hideDevOptions,
+                devHideApps = devHideApps,
+                onPrivacyInstall = onPrivacyInstall,
+                onPrivacyRemove = onPrivacyRemove,
+                onPrivacyApply = onPrivacyApply,
+                onPrivacyUnapply = onPrivacyUnapply,
+                onPrivacyReboot = onPrivacyReboot,
+                onHideDevOptions = onHideDevOptions,
+                onDevHideApps = onDevHideApps,
+            )
 
             ElevatedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -202,69 +252,36 @@ fun SettingsScreen(
                 }
             }
 
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Display scale (system-wide)", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Exact 20:9 presets (wm size + density). Applies to SystemUI and " +
-                            "every app; Service OFF restores your exact size/density. Per-app " +
-                            "render scale still applies on top.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    val displayOptions = listOf(
-                        "off" to "Off (native 1080×2400)",
-                        "80" to "80% · 864×1920",
-                        "75" to "75% · 810×1800",
-                        "70" to "70% · 756×1680",
-                        "hd" to "HD 720p · larger UI (density 320)",
-                        "hd-compact" to "HD 720p · same layout (density 267)",
-                        "60" to "60% · 648×1440",
-                        "50" to "50% · 540×1200",
-                    )
-                    displayOptions.forEach { (id, label) ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onDisplayScale(id) }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = displayScale == id,
-                                onClick = { onDisplayScale(id) },
-                            )
-                            Text(label, style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-            }
+            DisplayScaleCard(displayScale, onDisplayScale)
+            BatteryCareCard(
+                tempWarn = tempWarn,
+                tempWarnC = tempWarnC,
+                onTempWarn = onTempWarn,
+                onTempWarnC = onTempWarnC,
+                drainAlert = drainAlert,
+                drainAlertRate = drainAlertRate,
+                onDrainAlert = onDrainAlert,
+                onDrainAlertRate = onDrainAlertRate,
+                animationScale = animationScale,
+                onAnimationScale = onAnimationScale,
+            )
+            HibernateCard(
+                hibernateApps = hibernateApps,
+                onHibernateApps = onHibernateApps,
+                hibernateMin = hibernateMin,
+                onHibernateMin = onHibernateMin,
+                hibernateMode = hibernateMode,
+                onHibernateMode = onHibernateMode,
+                hibernatePkgs = hibernatePkgs,
+                onHibernatePkgs = onHibernatePkgs,
+                protectedApps = protectedApps,
+                onProtectedApps = onProtectedApps,
+                wifiKeep = wifiKeep,
+                onWifiKeep = onWifiKeep,
+            )
 
-            ElevatedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Diagnostics", style = MaterialTheme.typography.titleMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FrameworkDot("thermal", status?.framework?.miThermald)
-                        FrameworkDot("perf", status?.framework?.perfHal)
-                        FrameworkDot("root", if (status?.root == true) "granted" else null)
-                    }
-                    status?.let { st ->
-                        Text(
-                            "${st.catalog.total} nodes · ${st.catalog.free} free · " +
-                                "${st.catalog.present} present",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Text(
-                        "SuryaProfiler $version · ${status?.device?.device ?: "surya"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            SettingsDiagnosticsCard(status, version)
             Spacer(Modifier.size(16.dp))
         }
     }
 }
-

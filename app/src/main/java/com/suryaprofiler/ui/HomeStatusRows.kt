@@ -67,8 +67,15 @@ internal fun ServiceRow(state: HomeUiState, onToggle: (Boolean) -> Unit) {
     // automatic app switch; fall back to the probe when the service is off.
     val live by com.suryaprofiler.dynamic.DynamicProfileState.appliedProfile
         .collectAsStateWithLifecycle()
-    val active = if (state.serviceRunning) live ?: state.status?.active else state.status?.active
+    val daemonConnected by com.suryaprofiler.dynamic.DynamicProfileState.daemonConnected
+        .collectAsStateWithLifecycle()
+    val active = if (state.serviceRunning) {
+        if (daemonConnected) live ?: state.status?.active else null
+    } else {
+        state.status?.active
+    }
     val statusText = when {
+        state.serviceRunning && !daemonConnected -> "Reconnecting…"
         state.serviceRunning && active != null -> {
             val reason = state.serviceReason
             val suffix = if (reason.isNullOrEmpty() || reason == "base") null else reason

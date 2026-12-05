@@ -49,13 +49,20 @@ fun PowerScreen(onBack: () -> Unit) {
     val daemonConnected by DynamicProfileState.daemonConnected.collectAsStateWithLifecycle()
     val snapshot by DynamicProfileState.powerSnapshot.collectAsStateWithLifecycle()
     val live by DynamicProfileState.powerLive.collectAsStateWithLifecycle()
+    val batteryHealth by DynamicProfileState.batteryHealth.collectAsStateWithLifecycle()
     val liveBuckets by DynamicProfileState.powerLiveBuckets.collectAsStateWithLifecycle()
     var windowS by rememberSaveable { mutableStateOf(86_400L) }
     var confirmClear by remember { mutableStateOf(false) }
+    // ON_STOP and onDispose both mean "leave": send the stop once.
+    var watching by remember { mutableStateOf(false) }
 
     LaunchedEffect(running, daemonConnected, windowS) {
         if (running && daemonConnected) {
             DaemonLink.send(DaemonCommands.power(watch = true, windowS = windowS))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
+            watching = true
+        } else {
+            watching = false
         }
     }
     LaunchedEffect(running, daemonConnected) {
@@ -64,19 +71,22 @@ fun PowerScreen(onBack: () -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
         if (DynamicProfileState.running.value && DynamicProfileState.daemonConnected.value) {
             DaemonLink.send(DaemonCommands.power(watch = true, windowS = windowS))
+            watching = true
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        if (DynamicProfileState.running.value) {
+        if (watching) {
             DaemonLink.send(DaemonCommands.power(watch = false))
             DynamicProfileState.clearPowerLive()
+            watching = false
         }
     }
     DisposableEffect(Unit) {
         onDispose {
-            if (DynamicProfileState.running.value) {
+            if (watching) {
                 DaemonLink.send(DaemonCommands.power(watch = false))
                 DynamicProfileState.clearPowerLive()
+                watching = false
             }
         }
     }
@@ -96,6 +106,7 @@ fun PowerScreen(onBack: () -> Unit) {
             if (s.ongoing && liveStopped) s.copy(ongoing = false) else s
         }
     }
+    val drains = remember(merged) { screenOffDrains(merged) }
     val profiles = remember(merged) { profileStats(merged) }
     val scenarios = remember(merged) { scenarioStats(merged) }
     val apps = remember(merged) { appStats(merged) }
@@ -159,6 +170,7 @@ fun PowerScreen(onBack: () -> Unit) {
                 }
             } else {
                 item(key = "live") { PowerLiveCard(live) }
+                item(key = "health") { BatteryHealthCard(batteryHealth) }
                 if (session != null) {
                     item(key = "session") { PowerSessionCard(session) }
                 }
@@ -169,6 +181,7 @@ fun PowerScreen(onBack: () -> Unit) {
                         onWindow = { windowS = it },
                     )
                 }
+                item(key = "drain") { ScreenOffDrainCard(drains) }
                 item(key = "peaks") { PowerPeaksCard(peaks) }
                 item(key = "profiles") { PowerProfileCard(profiles) }
                 item(key = "scenarios") { PowerScenariosCard(scenarios) }

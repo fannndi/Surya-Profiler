@@ -2,7 +2,7 @@
 
 use super::parse::is_after_start;
 use super::peek::{parse_dumpsys_fg, parse_split_panes};
-use super::{is_fresh, parse_fg_line};
+use super::{is_fresh, parse_fg_line, parse_proc_line};
 
 // Fixtures below are real `logcat -b events -v epoch` shapes from surya.
 
@@ -20,6 +20,15 @@ fn parse_set_resumed_activity_line() {
     let line = "1795100621.031  1732  1767 I wm_set_resumed_activity: [0,com.miui.home/.launcher.Launcher,bringingFoundTaskToFront]";
     let (_, pkg) = parse_fg_line(line).unwrap();
     assert_eq!(pkg, "com.miui.home");
+}
+
+#[test]
+fn parse_proc_start_strips_remote_suffix() {
+    let line = "1795100618.869  1867  2094 I am_proc_start: [0,5601,10089,com.foo:remote,content provider,{com.foo/com.foo.Provider}]";
+    let (epoch, pkg) = parse_proc_line(line).unwrap();
+    assert!((epoch - 1795100618.869).abs() < 0.001);
+    assert_eq!(pkg, "com.foo");
+    assert!(parse_proc_line("1795100618.869 I am_proc_died: [0,1,com.foo,985,19]").is_none());
 }
 
 #[test]

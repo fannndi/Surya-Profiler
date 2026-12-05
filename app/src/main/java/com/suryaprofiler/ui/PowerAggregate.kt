@@ -93,6 +93,77 @@ internal fun appStats(buckets: List<PowerBucket>): List<AppPowerStat> {
     }.sortedWith(compareByDescending<AppPowerStat> { it.avgMw }.thenByDescending { it.durMs })
 }
 
+/** One completed screen-off period with a usable start/end percentage. */
+internal data class ScreenOffDrain(
+    val startMs: Long,
+    val endMs: Long,
+    val pctStart: Int,
+    val pctEnd: Int,
+    val pctLost: Int,
+    val minutes: Long,
+    val ratePerHour: Double,
+    /** The screen-off period is still running (the last bucket is off). */
+    val ongoing: Boolean = false,
+)
+
+/** Groups contiguous screen-off buckets (>= 30 min) into drain periods. */
+internal fun screenOffDrains(buckets: List<PowerBucket>): List<ScreenOffDrain> {
+    val sorted = buckets.filter { it.durMs > 0 }.sortedBy { it.startMs ?: it.tMs }
+    val out = mutableListOf<ScreenOffDrain>()
+    var start: Long? = null
+    var firstPct: Int? = null
+    var lastPct: Int? = null
+    var end = 0L
+    fun emit(ongoing: Boolean = false) {
+        val s = start ?: return
+        val a = firstPct
+        val b = lastPct
+        val minutes = (end - s).coerceAtLeast(0) / 60_000
+        if (a != null && b != null && minutes >= 30) {
+            val lost = (a - b).coerceAtLeast(0)
+            out += ScreenOffDrain(
+                startMs = s,
+                endMs = end,
+                pctStart = a,
+                pctEnd = b,
+                pctLost = lost,
+                minutes = minutes,
+                ratePerHour = lost * 60.0 / minutes,
+                ongoing = ongoing,
+            )
+        }
+        start = null
+        firstPct = null
+        lastPct = null
+    }
+    for (b in sorted) {
+        if (b.screenOn) {
+            emit()
+            continue
+        }
+        // Charging is not screen-off drain; a negative current means net
+        // charge into the battery (device sign).
+        if (b.avgUa < -20_000) {
+            emit()
+            continue
+        }
+        // A daemon/SIGKILL/Service-OFF gap must not be counted as represented
+        // screen-off time. Split the period at a gap wider than two buckets.
+        val bucketStart = b.startMs ?: b.tMs
+        if (start != null && bucketStart - end > 2 * 60_000) {
+            emit()
+        }
+        if (start == null) {
+            start = bucketStart
+            firstPct = b.pct
+        }
+        end = b.endMs ?: (b.tMs + b.durMs)
+        b.pct?.let { lastPct = it }
+    }
+    emit(ongoing = start != null)
+    return out
+}
+
 internal data class ProfilePowerStat(
     val profile: String,
     val durMs: Long,
@@ -149,87 +220,4 @@ internal fun scenarioStats(buckets: List<PowerBucket>): List<ScenarioPowerStat> 
             avgUa = if (a.durMs > 0) a.uaWeighted / a.durMs else 0.0,
         )
     }.sortedByDescending { it.avgMw }
-}
-
-internal data class ChargeSession(
-    val startMs: Long,
-    val endMs: Long,
-    val startPct: Int?,
-    val endPct: Int?,
-    val addedMah: Double,
-    val peakMw: Double,
-    val durMs: Long,
-    val ongoing: Boolean,
-)
-
-private class SessionAcc {
-    var startMs = 0L
-    var endMs = 0L
-    var startPct: Int? = null
-    var endPct: Int? = null
-    var addedMah = 0.0
-    var peakMw = 0.0
-    var durMs = 0L
-
-    fun add(b: PowerBucket) {
-        val dur = b.durMs.coerceAtLeast(1)
-        if (durMs == 0L) {
-            startMs = b.tMs
-            startPct = b.pct
-        }
-        endMs = b.endMs ?: (b.tMs + dur)
-        durMs += dur
-        b.pct?.let { endPct = it }
-        addedMah += (-b.avgUa / 1000.0) * (dur / 3_600_000.0)
-        if (b.avgUv > 0) {
-            peakMw = max(peakMw, -b.minUa * b.avgUv / 1_000_000_000.0)
-        }
-    }
-
-    fun finish(ongoing: Boolean) = ChargeSession(
-        startMs = startMs,
-        endMs = endMs,
-        startPct = startPct,
-        endPct = endPct,
-        addedMah = addedMah,
-        peakMw = peakMw,
-        durMs = durMs,
-        ongoing = ongoing,
-    )
-}
-
-/** Charge sessions from contiguous buckets with net current into the battery. */
-internal fun chargeSessions(buckets: List<PowerBucket>): List<ChargeSession> {
-    val sorted = buckets.sortedBy { it.tMs }
-    val out = ArrayList<ChargeSession>()
-    var cur: SessionAcc? = null
-    var lastWasCharging = false
-    for (b in sorted) {
-        val charging = b.avgUa < -20_000 && b.avgUv > 0
-        if (!charging) {
-            cur?.let { out += it.finish(ongoing = false) }
-            cur = null
-            lastWasCharging = false
-            continue
-        }
-        val prevEnd = cur?.endMs
-        if (cur != null && prevEnd != null && b.tMs - prevEnd > 3 * 60_000) {
-            out += cur.finish(ongoing = false)
-            cur = null
-        }
-        val acc = cur ?: SessionAcc().also { cur = it }
-        acc.add(b)
-        lastWasCharging = true
-    }
-    cur?.let { out += it.finish(ongoing = lastWasCharging) }
-    return out
-}
-
-internal fun latestChargeSession(buckets: List<PowerBucket>): ChargeSession? =
-    chargeSessions(buckets).lastOrNull()
-
-internal fun peakPowerMw(p: PowerPeak?): Double? {
-    val peak = p ?: return null
-    if (peak.uv <= 0) return null
-    return abs(peak.ua).toDouble() * peak.uv.toDouble() / 1_000_000_000.0
 }

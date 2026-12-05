@@ -97,6 +97,7 @@ pub fn spawn_fg(tx: Sender<Msg>) -> Option<Watcher> {
             "-s",
             "wm_resume_activity:V",
             "wm_set_resumed_activity:V",
+            "am_proc_start:V",
         ])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -115,6 +116,10 @@ pub fn spawn_fg(tx: Sender<Msg>) -> Option<Watcher> {
                 if let Some((epoch, pkg)) = parse_fg_line(&line) {
                     if is_after_start(epoch, started) && is_fresh(epoch, now_epoch()) {
                         let _ = tx.send(Msg::Fg(pkg));
+                    }
+                } else if let Some((epoch, pkg)) = parse_proc_line(&line) {
+                    if is_after_start(epoch, started) && is_fresh(epoch, now_epoch()) {
+                        let _ = tx.send(Msg::ProcStart(pkg));
                     }
                 }
             }
@@ -138,5 +143,5 @@ mod peek;
 #[cfg(test)]
 mod tests;
 
-pub use parse::{is_fresh, now_epoch, parse_fg_line, RESTART_BACKOFF};
+pub use parse::{is_fresh, now_epoch, parse_fg_line, parse_proc_line, RESTART_BACKOFF};
 pub use peek::{parse_pinned, parse_split_panes, peek_fg, peek_window};

@@ -1,5 +1,6 @@
 //! Bridge state/release tests.
 
+use super::holds::DevOptionsSaved;
 use super::*;
 
 #[test]
@@ -10,6 +11,12 @@ fn holds_file_roundtrip() {
         saver_saved: true,
         input_suspend_held: true,
         input_suspend_saved: Some("0".into()),
+        dev_options_held: true,
+        dev_options_saved: DevOptionsSaved {
+            development_settings: Some("1".into()),
+            adb: Some("1".into()),
+            adb_wifi: Some("0".into()),
+        },
         thermal_held: true,
         thermal_saved_sconfig: Some(0),
         thermal_profile: Some("game".into()),
@@ -23,6 +30,8 @@ fn holds_file_roundtrip() {
     assert!(st.holds.saver_saved);
     assert!(st.holds.input_suspend_held);
     assert_eq!(st.holds.input_suspend_saved.as_deref(), Some("0"));
+    assert!(st.holds.dev_options_held);
+    assert_eq!(st.holds.dev_options_saved.adb.as_deref(), Some("1"));
     drop(st);
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -46,9 +55,14 @@ fn blocked_bridge_ignores_syncs() {
         profile: Some("powersave".into()),
         custom_thermal: true,
         rnd_input_suspend: true,
+        wifi_keep: false,
         thread_affinity: false,
         app_downscale: std::collections::BTreeMap::new(),
         display_scale: "off".into(),
+        animation_scale: "off".into(),
+        hide_dev_options: false,
+        dev_hide_apps: Default::default(),
+        prearm: None,
     };
     bridge.sync(&ctx);
     let st = bridge.lock();
@@ -61,6 +75,9 @@ fn blocked_bridge_ignores_syncs() {
 
 #[test]
 fn release_all_reports_a_failed_saver_restore() {
+    let _g = crate::daemon::settings::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
     let dir = super::super::test_util::tmpdir("bridge-release-fail");
     let script = dir.join("settings-fail");
     fs::write(&script, "#!/bin/sh\nexit 1\n").unwrap();

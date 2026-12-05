@@ -75,6 +75,17 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
         );
     }
 
+    // --- read-only insight availability --------------------------------------
+    let wakeups = crate::engine::insight::wakeups::root();
+    let sources = fs::read_dir(&wakeups)
+        .map(|d| d.flatten().count())
+        .unwrap_or(0);
+    r.check(
+        "insight_wakeups",
+        sources > 0,
+        false,
+        json!({ "path": wakeups.display().to_string(), "sources": sources }),
+    );
     // --- state dir ------------------------------------------------------------
     let dir_ok = fs::create_dir_all(state_dir).is_ok();
     let dir_writable = dir_ok

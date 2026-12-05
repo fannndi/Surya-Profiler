@@ -32,9 +32,14 @@ fn engage_fails_closed_when_the_restore_point_cannot_be_persisted() {
         profile: None,
         custom_thermal: false,
         rnd_input_suspend: true,
+        wifi_keep: false,
         thread_affinity: false,
         app_downscale: std::collections::BTreeMap::new(),
         display_scale: "off".into(),
+        animation_scale: "off".into(),
+        hide_dev_options: false,
+        dev_hide_apps: Default::default(),
+        prearm: None,
     };
     let mut st = bridge.lock();
     assert!(!bridge.sync_input_suspend_with_live(&mut st, &ctx, None));

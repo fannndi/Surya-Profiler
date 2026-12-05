@@ -50,8 +50,9 @@ class DaemonEventRouter(
                     DynamicProfileState.reason.value = reason
                     onNotify(event.profile, reason)
                 } else {
-                    DynamicProfileState.reason.value = "apply failed"
-                    onNotify(event.profile, "apply failed — open the app")
+                    val detail = event.error?.let { ": ${it.take(80)}" } ?: ""
+                    DynamicProfileState.reason.value = "apply failed$detail"
+                    onNotify(event.profile, "apply failed$detail — open the app")
                 }
                 DynamicProfileState.pushApplied(
                     AppliedEvent(
@@ -64,6 +65,7 @@ class DaemonEventRouter(
                         wrote = event.wrote,
                         verified = event.verified,
                         failed = event.failed,
+                        error = event.error,
                         ms = event.ms,
                         settleMs = event.settleMs,
                     ),
@@ -71,6 +73,26 @@ class DaemonEventRouter(
             }
 
             is DaemonEvent.Env -> DynamicProfileState.env.value = event.env
+
+            is DaemonEvent.Wakeups -> DynamicProfileState.wakeups.value = event.snapshot
+
+            is DaemonEvent.TopDrain -> DynamicProfileState.topDrain.value = event.snapshot
+
+            is DaemonEvent.CpuNow -> DynamicProfileState.cpuNow.value = event.snapshot
+
+            is DaemonEvent.Battery -> DynamicProfileState.batteryHealth.value = event.snapshot
+
+            is DaemonEvent.Alert -> {
+                DynamicProfileState.pushAlert(
+                    kind = event.kind,
+                    title = event.title,
+                    body = event.body,
+                    notify = event.notify,
+                )
+                if (event.notify) {
+                    DaemonNotifications.postAlert(context, event.title, event.body)
+                }
+            }
 
             is DaemonEvent.Power -> DynamicProfileState.onPowerSnapshot(event.snapshot)
 
@@ -102,8 +124,10 @@ class DaemonEventRouter(
                     verified = event.verified,
                     failed = event.failed,
                     affinityOk = event.affinityOk,
+                    devOptionsOk = event.devOptionsOk,
                     downscaleOk = event.downscaleOk,
                     displayOk = event.displayOk,
+                    animationOk = event.animationOk,
                 ),
             )
 

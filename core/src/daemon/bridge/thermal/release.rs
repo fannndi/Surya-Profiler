@@ -32,7 +32,17 @@ pub(super) fn release_sconfig_target(live: i32, owned_live: bool, saved: i32) ->
 
 impl Bridge {
     pub(crate) fn release_thermal_locked(&self, st: &mut State) -> bool {
-        let live = read_i32(&sconfig_path()).unwrap_or(0);
+        let Some(live) = read_i32(&sconfig_path()) else {
+            // A transient read failure is not "stock 0". Removing the map
+            // while mi_thermald is still pointing at one of our indices
+            // would leave it on the last (custom) config.
+            if st.holds.thermal_held || marker_path().exists() {
+                self.log_event(
+                    "thermal: sconfig unreadable; refusing to remove the takeover".into(),
+                );
+            }
+            return false;
+        };
         if !st.holds.thermal_held && !marker_path().exists() && !is_custom_index(live) {
             return false;
         }
@@ -56,6 +66,10 @@ impl Bridge {
         st.holds.thermal_saved_sconfig = None;
         st.holds.thermal_profile = None;
         st.holds.thermal_yield = None;
+        // The missing/corrupt-holds gate exists only until the takeover is
+        // released; clearing it lets a later custom_thermal toggle re-engage
+        // in the same daemon session.
+        st.holds_recovery_blocked = false;
         self.log_event("thermal: custom profiles released (stock map)".into());
         true
     }

@@ -1,6 +1,7 @@
 package com.suryaprofiler.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,11 +15,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.suryaprofiler.core.ProfileLabels
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToLong
 
 private val windows = listOf(3_600L to "1h", 21_600L to "6h", 86_400L to "24h")
@@ -203,6 +208,48 @@ internal fun PowerScenariosCard(stats: List<ScenarioPowerStat>) {
             "Labels come from the read-only observer: media playback, split/" +
                 "floating windows, MIUI's own thermal scenario and screen " +
                 "state. No scenario takes tuning away from MIUI.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** Completed screen-off periods, derived from the existing power buckets. */
+@Composable
+internal fun ScreenOffDrainCard(drains: List<ScreenOffDrain>) {
+    SectionCard("Screen-off drain") {
+        if (drains.isEmpty()) {
+            Text(
+                "No completed screen-off period of 30 minutes or more yet.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            return@SectionCard
+        }
+        val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+        drains.takeLast(4).reversed().forEach { d ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "${fmt.format(Date(d.startMs))}–${fmt.format(Date(d.endMs))}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "${d.pctStart}% → ${d.pctEnd}% · ${fmtDuration(d.minutes * 60)}" +
+                            if (d.ongoing) " · ongoing" else "",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "%.2f %%/h".format(Locale.US, d.ratePerHour),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Text(
+            "Derived from one-minute buckets; a charging transition or a " +
+                "missing percentage suppresses a period.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -9,7 +9,12 @@ import org.json.JSONObject
  */
 object DaemonCommands {
     /** Must match `core/src/daemon/proto.rs::VERSION`. */
-    const val PROTOCOL_VERSION = 3
+    const val PROTOCOL_VERSION = 4
+
+    const val INSIGHT_WAKEUPS = "wakeups"
+    const val INSIGHT_TOPDRAIN = "topdrain"
+    const val INSIGHT_CPUNOW = "cpunow"
+    const val INSIGHT_BATTERY = "battery"
 
     fun hello() = JSONObject().put("cmd", "hello")
 
@@ -26,6 +31,12 @@ object DaemonCommands {
         .put("window_s", windowS)
 
     fun powerClear() = JSONObject().put("cmd", "power_clear")
+
+    /** On-demand read-only insight; [mark] saves a wakeup baseline. */
+    fun insight(kind: String, mark: Boolean = false) = JSONObject()
+        .put("cmd", "insight")
+        .put("kind", kind)
+        .put("mark", mark)
 
     fun configChanged() = JSONObject().put("cmd", "config_changed")
 

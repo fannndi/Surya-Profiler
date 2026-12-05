@@ -4,15 +4,15 @@
 //! the decision point in `evaluate.rs`.
 
 mod foreground;
+mod set_base;
 
 use super::arbiter;
 use super::observer;
 use super::proto::{DiagInfo, Watchers};
 use super::watcher;
-use super::worker::{self, Work};
+use super::worker::Work;
 use super::{Command, Event, Msg, Runtime, SLEEP_DELAY_MS, VERSION};
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 
 /// Log lines handed to the app with every `diag` reply (display only).
 const RECENT_LOG_LINES: usize = 120;
@@ -22,6 +22,7 @@ impl Runtime {
         match cmd {
             Command::Hello => {
                 self.log("ipc: hello");
+                self.resume_completed_restore();
                 self.emit_state(true);
             }
             Command::Ping => self.publisher.emit_reliable(&Event::Pong),
@@ -39,6 +40,16 @@ impl Runtime {
                     self.log("config reloaded");
                     crate::logging::set_level_str(self.config.get().log_level.as_deref());
                 }
+                if !self.config.get().hibernate_apps || self.config.get().hibernate_pkgs.is_empty()
+                {
+                    self.hibernate_deadline = None;
+                } else if !self.screen_on && self.hibernate_deadline.is_none() {
+                    // Enabling hibernation while the panel is already off
+                    // must arm a pass; it used to wait for the next screen
+                    // off/on cycle.
+                    self.schedule_hibernate();
+                }
+                self.resume_completed_restore();
                 if self.config.get().enabled && !self.restoring {
                     // A previously failed stale-hold release or restore leaves
                     // the bridge blocked; a fresh enable must be able to sync.
@@ -55,13 +66,31 @@ impl Runtime {
                 self.evaluate("config", fg);
             }
             Command::Screen { on, locked } => {
+                self.resume_completed_restore();
                 let was_on = self.screen_on;
+                let alert = self.alerts.on_screen(
+                    crate::daemon::power::now_ms(),
+                    on,
+                    self.env.battery_pct,
+                    self.env.charging,
+                    self.config.get(),
+                );
                 self.screen_on = on;
                 self.locked = locked;
                 self.power_screen.store(on, Ordering::Relaxed);
                 self.power_sampler.wake();
+                if on {
+                    // A hibernate pass may be running; stop before its next
+                    // `am force-stop` when the user is back.
+                    self.hibernate_cancel.store(true, Ordering::Relaxed);
+                }
                 if !on {
                     self.fg_debounce = None;
+                    // A split/floating layout is not visible with the panel
+                    // off; don't carry a stale force-Balance into the wake.
+                    self.multi_window = false;
+                    self.second_window = None;
+                    self.schedule_hibernate();
                     if was_on {
                         self.log("screen off");
                     }
@@ -69,9 +98,10 @@ impl Runtime {
                         .ok()
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(SLEEP_DELAY_MS);
-                    self.sleep_deadline = Some(Instant::now() + Duration::from_millis(sleep_ms));
+                    self.sleep_deadline = Some(crate::daemon::power::now_ms() + sleep_ms);
                 } else {
                     self.sleep_deadline = None;
+                    self.hibernate_deadline = None;
                     if !was_on {
                         self.log("screen on");
                     }
@@ -81,6 +111,9 @@ impl Runtime {
                 }
                 // The scenario label follows the panel state immediately
                 // (sleep/lock) even before the next observation probe.
+                if let Some(a) = alert {
+                    self.emit_alert(a);
+                }
                 self.reclassify();
                 self.emit_state(false);
                 // screen state changed: re-sync the MIUI saver gate (it is
@@ -91,9 +124,22 @@ impl Runtime {
                 }
             }
             Command::UserPresent => {
+                self.resume_completed_restore();
                 self.locked = false;
+                // USER_PRESENT implies the panel is on. The app sets its own
+                // screen dedupe to on and may not resend `screen` when
+                // MIUI dropped ACTION_SCREEN_ON; without this the daemon
+                // would stay in the sleep profile for the whole session.
+                self.screen_on = true;
+                self.power_screen.store(true, Ordering::Relaxed);
+                self.power_sampler.wake();
+                self.hibernate_cancel.store(true, Ordering::Relaxed);
+                self.sleep_deadline = None;
+                self.hibernate_deadline = None;
+                self.fg_debounce = None;
                 self.peek_now("unlock");
                 self.peek_mw_now();
+                self.reclassify();
                 self.emit_state(false);
                 let cfg = self.config.get().clone();
                 if cfg.enabled && !self.restoring {
@@ -102,51 +148,14 @@ impl Runtime {
             }
             Command::Fg { pkg } => self.on_fg(pkg),
             Command::SetBase { profile } => {
-                // A restore is final: ignore user/automation taps until the
-                // app either stops the service or a failed restore resumes.
-                if self.restoring {
-                    self.log("set_base: rejected while restore is in progress");
-                    self.publisher.emit_reliable(&Event::Error {
-                        msg: "set_base rejected: restore in progress".into(),
-                    });
-                    return true;
-                }
-                if !self.config.get().enabled {
-                    self.log("set_base: rejected while service is disabled");
-                    self.publisher.emit_reliable(&Event::Error {
-                        msg: "set_base rejected: service disabled".into(),
-                    });
-                    return true;
-                }
-                // validate against the shipped profile set so a bad/tampered
-                // value can never reach the engine (or the device).
-                if !super::config::USER_PROFILES.contains(&profile.as_str()) {
-                    self.log(&format!("set_base: rejected unknown profile '{profile}'"));
-                    self.publisher.emit_reliable(&Event::Error {
-                        msg: format!("set_base rejected: unknown profile '{profile}'"),
-                    });
-                    return true;
-                }
-                // the app writes config.json first; force-sync, then apply
-                self.config.reload();
-                self.log(&format!("set_base: {profile}"));
-                let job = worker::Job {
-                    profile,
-                    reason: "base".into(),
-                    src_pkg: None,
-                    used_saver: false,
-                    queued: Instant::now(),
-                    // explicit user tap: re-plan even when already active
-                    force: true,
-                    watchdog: false,
-                    sticky: true,
-                };
-                let _ = self.work_tx.send(Work::Apply(job));
+                self.set_base(profile);
             }
             Command::Restore => {
                 // Service off = true stock restore. Close the bridge gate and
                 // block decisions immediately; a failed restore resumes.
                 self.restoring = true;
+                self.restored_complete = false;
+                self.hibernate_deadline = None;
                 self.bridge.begin_restore();
                 self.log("ipc: restore (service off)");
                 let _ = self.work_tx.send(Work::Restore);
@@ -211,6 +220,10 @@ impl Runtime {
                         snapshot: Box::new(snapshot),
                     });
                 }
+            }
+            Command::Insight { kind, mark } => {
+                self.log(&format!("ipc: insight {kind} mark={mark}"));
+                super::insight::spawn(kind, mark, self.state_dir.clone(), self.tx.clone());
             }
             Command::PowerClear => match self.power.clear() {
                 Ok(()) => {
