@@ -38,6 +38,11 @@ impl Runtime {
         if self.last_fg.as_deref() == Some(pkg.as_str()) {
             return;
         }
+        // A launch boost outlasts the launch; arm the opt-in QoS-release
+        // burst window so it is released right after it settles.
+        if self.screen_on && !self.locked {
+            self.qos_release_launch(&pkg);
+        }
         self.last_fg = Some(pkg);
         self.reclassify();
         self.emit_state(false);

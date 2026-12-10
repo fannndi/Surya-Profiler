@@ -6,6 +6,31 @@ use crate::daemon::{input, DaemonConfig, Runtime};
 use std::time::Instant;
 
 impl Runtime {
+    /// A real foreground change while the panel is on: arm the launch-burst
+    /// window so the release state machine samples every 1 s for a short
+    /// time. Guards mirror `release_allowed`'s *hard* exclusions (service,
+    /// restore, game/sleep profiles, game-mapped package); the remaining
+    /// scenario/thermal/load guards still gate every observation in
+    /// `release_allowed`.
+    pub(in crate::daemon) fn qos_release_launch(&mut self, pkg: &str) {
+        let cfg = self.config.get();
+        if !cfg.qos_release || !cfg.enabled || self.restoring {
+            return;
+        }
+        if matches!(self.active.as_deref(), Some("game") | Some("sleep")) {
+            return;
+        }
+        if cfg
+            .effective_app_map()
+            .get(pkg)
+            .is_some_and(|p| p == "game")
+        {
+            return;
+        }
+        self.qos_release.note_launch(Instant::now());
+        self.log(&format!("qos release: launch window armed ({pkg})"));
+    }
+
     pub(in crate::daemon) fn qos_release_tick(&mut self) {
         let cfg = self.config.get();
         if !cfg.qos_release || !cfg.enabled || self.restoring || !self.reconciled {

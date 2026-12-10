@@ -346,6 +346,7 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_QOS_RELEASE_ADAPTIVE_INTERVAL_MS` | 3000 ms adaptive QoS sampling cadence |
 | `SURYAPROFILER_QOS_RELEASE_GRACE_MS` | 60000 ms how long `msm_performance.cpu_min_freq` must stay high/unchanged before release |
 | `SURYAPROFILER_QOS_RELEASE_QUIET_MS` | 3000 ms touchscreen quiet window for the adaptive release |
+| `SURYAPROFILER_QOS_RELEASE_LAUNCH_MS` | 20000 ms launch-burst sampling window (1 s cadence while armed, both modes; 0 disables) |
 | `SURYAPROFILER_POWER_SAMPLE_MS` | 3000 ms power sampler cadence while screen-on |
 | `SURYAPROFILER_POWER_SAMPLE_OFF_MS` | 30000 ms power sampler cadence while screen-off |
 | `SURYAPROFILER_POWER_BUCKET_MS` | 60000 ms power history bucket width |

@@ -4,6 +4,28 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.18.0 — in progress (SoC efficiency phase 1)
+
+### Launch-settled QoS release
+
+- A real foreground change while the panel is on arms a 20 s **launch
+  window** (opt-in QoS release; both safe and adaptive modes) during which
+  the sampler runs at a 1 s cadence instead of 15 s/3 s. The PSI/touch
+  gates and the safe grace still decide *whether* to release; the window
+  only decides *when* the state machine looks. Game/sleep profiles and
+  game-mapped packages never arm it.
+- Device E2E (surya, no reboot): ChatGPT launch armed the window at
+  10:50:00.870 and released MIUI's 1804800/2304000 launch floor at
+  10:50:01.647 — **0.8 s after the launch event** (previously ≥3–6 s in
+  adaptive, 60 s+ in safe mode). Read-back 0/0, sconfig and the base
+  profile untouched. `SURYAPROFILER_QOS_RELEASE_LAUNCH_MS` tunes the
+  window (0 disables).
+- Module split for the 300-line cap: the state machine moved to
+  `qos_release/state.rs` (with `observe_touch` folded in; `input.rs`
+  dropped), the module root keeps the doc, types and re-exports. 6 new
+  unit tests cover the window (cadence, expiry, disable, reset, adaptive
+  gates still applying, safe grace still applying).
+
 ## 0.17.1 — 2026-12-10 (audit hardening, kernel compatibility)
 
 ### Audit fixes (full-repo audit: engine, daemon, bridges, CLI/privacy, Kotlin, cross-cutting)

@@ -1,4 +1,5 @@
 use super::*;
+use std::time::Instant;
 
 fn harness(grace_ms: u64) -> (QosRelease, Instant) {
     (
@@ -213,7 +214,7 @@ fn allowed_samples_feed_the_duty_cycle_summary() {
     q.observe(obs(high, desired, true), t0);
     q.observe(obs(desired, desired, true), t0 + Duration::from_secs(1));
     q.observe(obs(high, desired, false), t0 + Duration::from_secs(2));
-    let s = q.stats;
+    let s = q.stats();
     assert_eq!(s.samples, 2, "disallowed samples are not counted");
     assert_eq!(s.low_samples, 1);
     assert_eq!(s.writes, 0);
@@ -268,7 +269,7 @@ fn reset_clears_a_stale_window_and_backoff() {
     );
     q.note_result(false, Instant::now());
     q.reset();
-    assert_eq!(q.stats, QosStats::default());
+    assert_eq!(q.stats(), QosStats::default());
     assert!(
         q.summary(Instant::now() + Duration::from_secs(301))
             .is_none(),
@@ -323,4 +324,160 @@ fn release_value_is_eight_zeroes_without_a_trailing_space() {
     for (cpu, pair) in pairs.iter().enumerate() {
         assert_eq!(*pair, format!("{cpu}:0"));
     }
+}
+
+#[test]
+fn launch_window_drops_safe_mode_to_a_one_second_cadence() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_secs(15),
+        Duration::from_secs(15),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+        Duration::from_secs(5),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    assert!(q.due(t0), "first observation runs immediately");
+    assert!(
+        !q.due(t0 + Duration::from_millis(500)),
+        "the launch cadence is 1 s, not the 15 s safe interval"
+    );
+    assert!(
+        q.due(t0 + Duration::from_millis(1200)),
+        "the launch cadence is 1 s, not the 15 s safe interval"
+    );
+}
+
+#[test]
+fn launch_window_expires_back_to_the_normal_interval() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_secs(15),
+        Duration::from_secs(15),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+        Duration::from_secs(2),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    assert!(q.due(t0));
+    assert!(q.due(t0 + Duration::from_millis(1200)));
+    // Window expired at t0+2 s; only 1.3 s has passed since the last stamp,
+    // so the normal 15 s interval still gates the next observation.
+    assert!(!q.due(t0 + Duration::from_millis(2500)));
+}
+
+#[test]
+fn launch_window_zero_disables_the_burst() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_secs(15),
+        Duration::from_secs(15),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+        Duration::from_secs(0),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    assert!(q.due(t0));
+    assert!(
+        !q.due(t0 + Duration::from_millis(1200)),
+        "no window armed: the normal interval still gates"
+    );
+}
+
+#[test]
+fn reset_clears_the_armed_window() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_secs(15),
+        Duration::from_secs(15),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+        Duration::from_secs(10),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    q.reset();
+    assert!(q.due(t0));
+    assert!(
+        !q.due(t0 + Duration::from_millis(1200)),
+        "a reset must not leave the 1 s cadence armed"
+    );
+}
+
+#[test]
+fn adaptive_gates_still_apply_during_the_launch_window() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_secs(15),
+        Duration::from_millis(1),
+        Duration::from_secs(60),
+        Duration::from_secs(3),
+        Duration::from_secs(5),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    assert!(q.set_adaptive(true));
+    q.reset(); // set_adaptive resets; keep the window armed like the runtime does
+    q.note_launch(t0);
+    let high = (1_248_000, 979_200);
+    let desired = (576_000, 652_800);
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(1), 38.3),
+            t0
+        ),
+        Action::None,
+        "a contended CPU keeps the boost even in the launch window"
+    );
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_millis(500), 0.3),
+            t0 + Duration::from_millis(1200)
+        ),
+        Action::None,
+        "a recent touch keeps the boost even in the launch window"
+    );
+    assert_eq!(
+        q.observe(
+            obs_adaptive(high, desired, Duration::from_secs(3), 0.3),
+            t0 + Duration::from_millis(2400)
+        ),
+        Action::Release,
+        "quiet + low PSI inside the launch window releases at the 1 s cadence"
+    );
+}
+
+#[test]
+fn safe_mode_still_requires_its_grace_during_the_launch_window() {
+    let mut q = QosRelease::with_launch_window(
+        Duration::from_millis(10),
+        Duration::from_millis(10),
+        Duration::from_millis(2500),
+        Duration::from_secs(3),
+        Duration::from_secs(10),
+    );
+    let t0 = Instant::now();
+    q.note_launch(t0);
+    assert!(q.due(t0));
+    assert_eq!(
+        q.observe(obs((1_248_000, 979_200), (576_000, 652_800), true), t0),
+        Action::None,
+        "grace starts now"
+    );
+    assert!(q.due(t0 + Duration::from_millis(1200)));
+    assert_eq!(
+        q.observe(
+            obs((1_248_000, 979_200), (576_000, 652_800), true),
+            t0 + Duration::from_millis(1200)
+        ),
+        Action::None,
+        "the safe grace still gates a launch-window release"
+    );
+    assert!(q.due(t0 + Duration::from_millis(2600)));
+    assert_eq!(
+        q.observe(
+            obs((1_248_000, 979_200), (576_000, 652_800), true),
+            t0 + Duration::from_millis(2600)
+        ),
+        Action::Release,
+        "an unchanged high floor past the grace releases at the 1 s cadence"
+    );
 }
