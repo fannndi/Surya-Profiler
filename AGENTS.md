@@ -229,7 +229,7 @@ the catalog guard.
 | `src/engine/readback.rs` | read-back rules + snapshot normalization |
 | `src/engine/apply/` | apply/restore/verify + atomic store |
 | `src/daemon/` | arbiter, worker, watchers, bridge, settings, env, stats, power |
-| `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history |
+| `src/daemon/power/` | fast power sampler, 1-min buckets, peaks, append-only JSONL history, efficiency digest (`report.rs`) |
 | `src/engine/insight/` | read-only wakeup / batterystats / `/proc` CPU / `time_in_state` residency / per-UID `uid_time_in_state` / battery-health parsers |
 | `src/daemon/insight.rs` | on-demand insight jobs + wakeup mark baseline |
 | `src/daemon/alerts.rs` | temperature / screen-off drain threshold state |

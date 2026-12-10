@@ -9,6 +9,7 @@
 
 use crate::daemon::bridge::{HoldsInfo, ReleaseReport};
 use crate::daemon::config::DaemonConfig;
+use crate::daemon::power::report::PowerReport;
 use crate::daemon::power::{PowerBucket, PowerSample, PowerSnapshot};
 use crate::daemon::stats::StatEntry;
 use crate::engine::env::EnvSnapshot;
@@ -119,6 +120,8 @@ pub enum Event {
     Cpufreq { snapshot: Box<CpufreqSnapshot> },
     /// `/proc/uid_time_in_state` per-UID frequency residency (on demand).
     Uid { snapshot: Box<UidSnapshot> },
+    /// Efficiency digest over the persisted power history (on demand).
+    Report { snapshot: Box<PowerReport> },
     /// `dumpsys battery` health snapshot (read-only, on demand).
     Battery {
         snapshot: Box<BatteryHealthSnapshot>,

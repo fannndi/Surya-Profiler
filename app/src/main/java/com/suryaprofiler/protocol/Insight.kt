@@ -261,4 +261,5 @@ object InsightParse {
             technology = s.strOrNull("technology"),
         )
     }
+
 }

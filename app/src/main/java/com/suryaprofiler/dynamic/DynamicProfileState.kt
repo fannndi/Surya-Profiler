@@ -9,6 +9,7 @@ import com.suryaprofiler.protocol.HealsInfo
 import com.suryaprofiler.protocol.PowerBucket
 import com.suryaprofiler.protocol.PowerSample
 import com.suryaprofiler.protocol.PowerSnapshot
+import com.suryaprofiler.protocol.ReportSnapshot
 import com.suryaprofiler.protocol.StatEntry
 import com.suryaprofiler.protocol.TopDrainSnapshot
 import com.suryaprofiler.protocol.UidSnapshot
@@ -127,6 +128,7 @@ object DynamicProfileState {
     val cpuNow = MutableStateFlow<CpuNowSnapshot?>(null)
     val cpufreq = MutableStateFlow<CpufreqSnapshot?>(null)
     val uidInsight = MutableStateFlow<UidSnapshot?>(null)
+    val reportDigest = MutableStateFlow<ReportSnapshot?>(null)
     val batteryHealth = MutableStateFlow<BatteryHealthSnapshot?>(null)
 
     /** Newest alerts (oldest first, capped). */
@@ -149,6 +151,7 @@ object DynamicProfileState {
         cpuNow.value = null
         cpufreq.value = null
         uidInsight.value = null
+        reportDigest.value = null
         batteryHealth.value = null
     }
 
@@ -205,6 +208,7 @@ object DynamicProfileState {
         powerSnapshot.value = null
         powerLive.value = null
         powerLiveBuckets.value = emptyList()
+        reportDigest.value = null
     }
 
     /** In-app relay of the daemon's stderr log (capped, timestamped). */

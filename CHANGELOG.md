@@ -26,6 +26,38 @@
   unit tests cover the window (cadence, expiry, disable, reset, adaptive
   gates still applying, safe grace still applying).
 
+### GPU lever set audit (S2)
+
+- Live verification found the GPU levers already cataloged **and in use**:
+  balance caps the GPU at `max_pwrlevel=1` (650 MHz of 800), game at 0
+  (full), powersave/sleep at 5 (267 MHz); the live `max_pwrlevel` mtime
+  matched the profile apply. The deeper knobs (`idle_timer`, kgsl
+  `devfreq/{min,max}_freq`, `ifpc`/`bus_split`, gpubw/bus-DCVS floors)
+  stay **guarded/uncataloged by design** — the 2026-11-21/22 R&D rounds
+  measured no win for them (EVIDENCE-THERMAL). No new GPU nodes.
+- Harmony note: `kgsl devfreq/{min,max}_freq` remain perf-HAL-owned
+  (ROM-HARMONY); a GPU cap goes through the shared `max_pwrlevel`
+  surface only.
+
+### Efficiency digest (S6)
+
+- New read-only `power/report.rs`: screen-on vs screen-off vs charging
+  energy over the persisted one-minute buckets (energy from the
+  time-weighted `avg_ua × avg_uv × dur_ms` integrals, UTC day rows,
+  per-profile and top-5 per-package discharge minutes, mean/peak W and
+  temperature). Exposed as `surya-prof insight report` (CLI) and the
+  additive `report` insight event (`Event::Report`, protocol v4); the
+  Power screen gained a "Daily digest (daemon)" card. The insight
+  payload dispatch moved from `runtime.rs` into `daemon/insight.rs`
+  (300-line cap).
+- Device E2E: the CLI digest over real history reads 24 h
+  = 10.83 Wh screen-on (2.75 W avg, 236 min) / 1.85 Wh screen-off
+  (1.26 W, 88 min) / 20.07 Wh charging, peak 4.99 W at 39.2 °C, with
+  Facebook (6.8 Wh) atop the per-package ranking; the app card renders
+  the same numbers. 6 report unit tests anchor the energy math
+  (2.2 W × 60 s = 36.67 mWh), the screen split, ranking, window filter
+  and UTC day keys.
+
 ## 0.17.1 — 2026-12-10 (audit hardening, kernel compatibility)
 
 ### Audit fixes (full-repo audit: engine, daemon, bridges, CLI/privacy, Kotlin, cross-cutting)

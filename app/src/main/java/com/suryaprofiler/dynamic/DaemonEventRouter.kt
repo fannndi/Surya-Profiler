@@ -86,6 +86,8 @@ class DaemonEventRouter(
 
             is DaemonEvent.Uid -> DynamicProfileState.uidInsight.value = event.snapshot
 
+            is DaemonEvent.Report -> DynamicProfileState.reportDigest.value = event.snapshot
+
             is DaemonEvent.Battery -> DynamicProfileState.batteryHealth.value = event.snapshot
 
             is DaemonEvent.Alert -> {

@@ -191,8 +191,32 @@ class DaemonEventTest {
         assertEquals(false, ev.inputSuspendOk)
     }
 
-    @Test fun uidCarriesResidencyRows() {
+    @Test fun reportCarriesEnergyDigest() {
         val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"report","snapshot":{"window_s":86400,
+                   "on_mwh":120.5,"off_mwh":30.25,"charge_mwh":900.0,
+                   "on_min":180,"off_min":720,"avg_w_on":2.4,
+                   "avg_w_off":0.04,"peak_w":6.1,"peak_temp_c":49.5,
+                   "days":[{"day":"2026-12-10","on_mwh":120.5,"off_mwh":30.25,
+                            "charge_mwh":900.0,"on_min":180,"off_min":720,
+                            "avg_temp_c":38.0,"max_temp_c":49.5}],
+                   "by_profile":[{"key":"game","mwh":80.0,"min":60}],
+                   "by_package":[{"key":"com.example.game","mwh":80.0,"min":60}]}}""",
+            ),
+        ) as DaemonEvent.Report
+        assertEquals(86400, ev.snapshot.windowS)
+        assertEquals(2.4, ev.snapshot.avgWOn!!, 1e-9)
+        assertEquals(49.5f, ev.snapshot.peakTempC!!, 1e-3f)
+        val day = ev.snapshot.days.single()
+        assertEquals("2026-12-10", day.day)
+        assertEquals(120.5, day.onMwh, 1e-9)
+        assertEquals(180, day.onMin)
+        assertEquals("game", ev.snapshot.byProfile.single().key)
+        assertEquals("com.example.game", ev.snapshot.byPackage.single().key)
+    }
+
+    @Test fun uidCarriesResidencyRows() {        val ev = DaemonEvent.parse(
             JSONObject(
                 """{"event":"uid","snapshot":{"source":"/proc/uid_time_in_state",
                    "little_freqs":[576000,1248000],"big_freqs":[652800,979200],

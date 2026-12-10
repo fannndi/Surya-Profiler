@@ -5,7 +5,6 @@
 //! snapshot emission + applied/restored handling; see `commands.rs`
 //! (dispatch) and `evaluate.rs` (decision + supervisor).
 
-use super::insight::InsightPayload;
 use super::power::{PowerSample, PowerTick};
 use super::worker;
 use super::worker::RestoredEvent;
@@ -121,49 +120,6 @@ impl Runtime {
                 sample: Box::new(sample),
                 bucket: bucket.map(Box::new),
             });
-        }
-    }
-
-    /// Read-only insight result from a short-lived worker thread. No state is
-    /// mutated; a failure is logged as a non-fatal `error` event.
-    pub(super) fn on_insight(&mut self, payload: InsightPayload) {
-        match payload {
-            InsightPayload::Wakeups(snapshot) => {
-                self.publisher.emit(&Event::Wakeups {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::TopDrain(snapshot) => {
-                self.publisher.emit(&Event::TopDrain {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::CpuNow(snapshot) => {
-                self.publisher.emit(&Event::CpuNow {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::Cpufreq(snapshot) => {
-                self.publisher.emit(&Event::Cpufreq {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::Uid(snapshot) => {
-                self.publisher.emit(&Event::Uid {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::Battery(snapshot) => {
-                self.publisher.emit(&Event::Battery {
-                    snapshot: Box::new(snapshot),
-                });
-            }
-            InsightPayload::Error { kind, message } => {
-                self.log(&format!("insight {kind}: {message}"));
-                self.publisher.emit_reliable(&Event::Error {
-                    msg: format!("insight {kind}: {message}"),
-                });
-            }
         }
     }
 

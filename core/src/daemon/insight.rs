@@ -17,6 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
+use super::{Event, Runtime};
+
 const WAKEUPS_MARK: &str = "wakeups-mark.json";
 const DUMPSYS_TIMEOUT: Duration = Duration::from_secs(25);
 const CMD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -29,6 +31,7 @@ pub enum InsightPayload {
     Cpufreq(CpufreqSnapshot),
     Uid(UidSnapshot),
     Battery(BatteryHealthSnapshot),
+    Report(super::power::report::PowerReport),
     Error { kind: String, message: String },
 }
 
@@ -49,6 +52,7 @@ pub fn cli(kind: &str, mark: bool, state_dir: &Path) -> serde_json::Value {
         InsightPayload::Cpufreq(v) => serde_json::to_value(v),
         InsightPayload::Uid(v) => serde_json::to_value(v),
         InsightPayload::Battery(v) => serde_json::to_value(v),
+        InsightPayload::Report(v) => serde_json::to_value(v),
         InsightPayload::Error { kind, message } => Ok(serde_json::json!({
             "error": message,
             "kind": kind,
@@ -98,6 +102,7 @@ fn run(kind: &str, mark: bool, state_dir: &Path) -> InsightPayload {
                 message: "dumpsys battery produced no output".into(),
             },
         },
+        "report" => InsightPayload::Report(super::power::report::build_from_store(state_dir)),
         other => InsightPayload::Error {
             kind: other.into(),
             message: format!("unknown insight kind '{other}'"),
@@ -229,4 +234,42 @@ fn dumpsys(args: &[&str]) -> Option<String> {
     }
     let text = out.stdout_lossy();
     (!text.trim().is_empty()).then_some(text)
+}
+
+impl Runtime {
+    /// Read-only insight result from a short-lived worker thread. No state is
+    /// mutated; a failure is logged as a non-fatal `error` event.
+    pub(super) fn on_insight(&mut self, payload: InsightPayload) {
+        let event = match payload {
+            InsightPayload::Wakeups(s) => Event::Wakeups {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::TopDrain(s) => Event::TopDrain {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::CpuNow(s) => Event::CpuNow {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::Cpufreq(s) => Event::Cpufreq {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::Uid(s) => Event::Uid {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::Report(s) => Event::Report {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::Battery(s) => Event::Battery {
+                snapshot: Box::new(s),
+            },
+            InsightPayload::Error { kind, message } => {
+                self.log(&format!("insight {kind}: {message}"));
+                self.publisher.emit_reliable(&Event::Error {
+                    msg: format!("insight {kind}: {message}"),
+                });
+                return;
+            }
+        };
+        self.publisher.emit(&event);
+    }
 }

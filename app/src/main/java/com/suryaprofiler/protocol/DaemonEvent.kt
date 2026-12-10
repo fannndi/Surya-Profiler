@@ -45,6 +45,7 @@ sealed interface DaemonEvent {
     data class CpuNow(val snapshot: CpuNowSnapshot) : DaemonEvent
     data class Cpufreq(val snapshot: CpufreqSnapshot) : DaemonEvent
     data class Uid(val snapshot: UidSnapshot) : DaemonEvent
+    data class Report(val snapshot: ReportSnapshot) : DaemonEvent
     data class Battery(val snapshot: BatteryHealthSnapshot) : DaemonEvent
 
     data class Alert(
@@ -154,6 +155,7 @@ sealed interface DaemonEvent {
             "cpu_now" -> InsightParse.cpuNow(json)?.let(::CpuNow) ?: Unknown(json)
             "cpufreq" -> InsightParse.cpufreq(json)?.let(::Cpufreq) ?: Unknown(json)
             "uid" -> InsightParse.uid(json)?.let(::Uid) ?: Unknown(json)
+            "report" -> ReportParse.report(json)?.let(::Report) ?: Unknown(json)
             "battery" -> InsightParse.battery(json)?.let(::Battery) ?: Unknown(json)
 
             "alert" -> Alert(

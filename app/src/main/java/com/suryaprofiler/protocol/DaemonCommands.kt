@@ -16,6 +16,7 @@ object DaemonCommands {
     const val INSIGHT_CPUNOW = "cpunow"
     const val INSIGHT_CPUFREQ = "cpufreq"
     const val INSIGHT_UID = "uid"
+    const val INSIGHT_REPORT = "report"
     const val INSIGHT_BATTERY = "battery"
 
     fun hello() = JSONObject().put("cmd", "hello")

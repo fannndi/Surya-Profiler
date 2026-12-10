@@ -3,6 +3,7 @@
 mod aggregate;
 mod history;
 mod model;
+pub mod report;
 mod store;
 
 #[cfg(test)]

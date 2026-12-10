@@ -51,6 +51,7 @@ fun PowerScreen(onBack: () -> Unit) {
     val live by DynamicProfileState.powerLive.collectAsStateWithLifecycle()
     val batteryHealth by DynamicProfileState.batteryHealth.collectAsStateWithLifecycle()
     val liveBuckets by DynamicProfileState.powerLiveBuckets.collectAsStateWithLifecycle()
+    val digest by DynamicProfileState.reportDigest.collectAsStateWithLifecycle()
     var windowS by rememberSaveable { mutableStateOf(86_400L) }
     var confirmClear by remember { mutableStateOf(false) }
     // ON_STOP and onDispose both mean "leave": send the stop once.
@@ -69,6 +70,7 @@ fun PowerScreen(onBack: () -> Unit) {
     LaunchedEffect(running, daemonConnected) {
         if (running && daemonConnected) {
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_REPORT))
         }
     }
     LaunchedEffect(running, daemonConnected) {
@@ -195,6 +197,7 @@ fun PowerScreen(onBack: () -> Unit) {
                 }
                 item(key = "drain") { ScreenOffDrainCard(drains) }
                 item(key = "peaks") { PowerPeaksCard(peaks) }
+                item(key = "digest") { PowerDigestCard(digest) }
                 item(key = "profiles") { PowerProfileCard(profiles) }
                 item(key = "scenarios") { PowerScenariosCard(scenarios) }
                 item(key = "apps") { PowerAppsCard(apps) }

@@ -1064,3 +1064,160 @@ fn scenario_round_trips_and_legacy_rows_default_to_none() {
     assert_eq!(loaded[1].scenario.as_deref(), Some("split"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// --- report (efficiency digest) ---------------------------------------------
+
+/// 2.2 W discharge for a full minute = 36.67 mWh (the energy-math anchor).
+#[test]
+fn report_energy_math_matches_watts_times_seconds() {
+    let now = 1_765_000_000_000;
+    let hist = [row(
+        now - 60_000,
+        60_000,
+        500_000,
+        4_400_000,
+        None,
+        true,
+        Some("app"),
+        Some("balance"),
+    )];
+    let rep = report::build(&hist, 3_600, now);
+    assert_eq!(rep.samples, 1);
+    assert!((rep.on_mwh - 36.667).abs() < 0.01, "on_mwh={}", rep.on_mwh);
+    assert_eq!(rep.off_mwh, 0.0);
+    assert_eq!(rep.charge_mwh, 0.0);
+    assert_eq!(rep.on_min, 1);
+    assert_eq!(rep.off_min, 0);
+    let w = rep.avg_w_on.expect("avg_w_on");
+    assert!((w - 2.2).abs() < 0.01, "avg_w_on={w}");
+    assert!((rep.peak_w.unwrap() - 2.2).abs() < 0.01);
+}
+
+#[test]
+fn report_splits_screen_on_off_and_charge() {
+    let now = 1_765_000_000_000;
+    let hist = [
+        row(
+            now - 180_000,
+            60_000,
+            300_000,
+            4_000_000,
+            Some(40.0),
+            true,
+            Some("a"),
+            Some("balance"),
+        ),
+        row(
+            now - 120_000,
+            60_000,
+            50_000,
+            3_900_000,
+            Some(35.0),
+            false,
+            None,
+            Some("sleep"),
+        ),
+        row(
+            now - 60_000,
+            60_000,
+            -800_000,
+            4_300_000,
+            None,
+            true,
+            None,
+            None,
+        ),
+    ];
+    let rep = report::build(&hist, 3_600, now);
+    // on: 300_000 µA × 4 V × 60 s = 20 mWh; off: 50_000 × 3.9 V = 3.25 mWh;
+    // charge: 800_000 × 4.3 V = 57.33 mWh by magnitude.
+    assert!((rep.on_mwh - 20.0).abs() < 0.01);
+    assert!((rep.off_mwh - 3.25).abs() < 0.01);
+    assert!((rep.charge_mwh - 57.333).abs() < 0.01);
+    assert_eq!(rep.on_min, 1);
+    assert_eq!(rep.off_min, 1);
+    assert!((rep.peak_temp_c.unwrap() - 40.0).abs() < 0.01);
+    assert_eq!(rep.days.len(), 1);
+    assert!((rep.days[0].charge_mwh - 57.333).abs() < 0.01);
+    // The charging minute is never attributed to a profile/package.
+    assert!(rep.by_package.iter().all(|r| r.key != "unknown"));
+}
+
+#[test]
+fn report_ranks_profiles_and_packages() {
+    let now = 1_765_000_000_000;
+    let mk = |t: u64, ua: i64, pkg: &str, prof: &str| {
+        row(t, 60_000, ua, 4_000_000, None, true, Some(pkg), Some(prof))
+    };
+    let hist = [
+        mk(now - 300_000, 100_000, "a", "balance"), // 6.67 mWh
+        mk(now - 240_000, 400_000, "b", "game"),    // 26.67 mWh
+        mk(now - 180_000, 200_000, "a", "balance"), // 13.33 mWh
+        mk(now - 120_000, 50_000, "c", "balance"),  // 3.33 mWh
+        mk(now - 60_000, 10_000, "d", "balance"),   // 0.67 mWh
+    ];
+    let rep = report::build(&hist, 3_600, now);
+    let prof: Vec<(&str, f64)> = rep
+        .by_profile
+        .iter()
+        .map(|r| (r.key.as_str(), r.mwh))
+        .collect();
+    assert_eq!(prof.len(), 2);
+    assert_eq!(prof[0].0, "game", "highest energy first");
+    assert!((prof[0].1 - 26.667).abs() < 0.01);
+    assert!((prof[1].1 - 24.0).abs() < 0.01);
+    let pkgs: Vec<&str> = rep.by_package.iter().map(|r| r.key.as_str()).collect();
+    assert_eq!(pkgs, vec!["b", "a", "c", "d"], "descending by energy");
+    assert!((rep.by_package[0].mwh - 26.667).abs() < 0.01);
+}
+
+#[test]
+fn report_window_filters_old_buckets_and_groups_days() {
+    let now = 1_765_000_000_000;
+    let hist = [
+        row(
+            now - 86_400_000 - 60_000,
+            60_000,
+            100_000,
+            4_000_000,
+            None,
+            true,
+            None,
+            None,
+        ),
+        row(
+            now - 60_000,
+            60_000,
+            100_000,
+            4_000_000,
+            None,
+            true,
+            None,
+            None,
+        ),
+    ];
+    let rep = report::build(&hist, 3_600, now);
+    assert_eq!(rep.samples, 1, "the 24 h-old bucket is outside the window");
+    assert_eq!(rep.days.len(), 1);
+}
+
+#[test]
+fn report_day_keys_are_utc_calendar_dates() {
+    assert_eq!(report::day_key(0), "1970-01-01");
+    assert_eq!(report::day_key(86_399_999), "1970-01-01");
+    assert_eq!(report::day_key(86_400_000), "1970-01-02");
+    // 2026-12-10 00:00:00 UTC = 1796860800000.
+    assert_eq!(report::day_key(1_796_860_800_000), "2026-12-10");
+    // 2024-02-29 12:00 UTC = 1709208000000 (leap day).
+    assert_eq!(report::day_key(1_709_208_000_000), "2024-02-29");
+}
+
+#[test]
+fn report_empty_history_is_all_zeroes_without_fake_averages() {
+    let rep = report::build(&[], 3_600, 1_765_000_000_000);
+    assert_eq!(rep.samples, 0);
+    assert!(rep.avg_w_on.is_none());
+    assert!(rep.avg_w_off.is_none());
+    assert!(rep.peak_w.is_none());
+    assert!(rep.days.is_empty());
+}

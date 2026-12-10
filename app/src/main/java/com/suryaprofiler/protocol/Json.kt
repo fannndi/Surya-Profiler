@@ -13,6 +13,9 @@ internal fun JSONObject.intOrNull(key: String): Int? =
 internal fun JSONObject.floatOrNull(key: String): Float? =
     if (has(key) && !isNull(key)) optDouble(key).toFloat() else null
 
+internal fun JSONObject.doubleOrNull(key: String): Double? =
+    if (has(key) && !isNull(key)) optDouble(key) else null
+
 internal fun JSONObject.longOrNull(key: String): Long? =
     if (has(key) && !isNull(key)) optLong(key) else null
 
