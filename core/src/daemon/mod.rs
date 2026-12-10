@@ -60,6 +60,7 @@ pub use freq_audit::{desired_floors, live_floors};
 pub use instance::{claim_instance, ensure_no_daemon, running_pid};
 pub use proto::{Command, Event, Snapshot, VERSION};
 pub use publisher::Publisher;
+pub use stats::StatEntry;
 
 /// Config shape shared with `doctor` (and future tools).
 pub use config::{DaemonConfig, SCHEMA as CONFIG_SCHEMA};
@@ -149,6 +150,15 @@ struct Runtime {
     started: Instant,
     /// Last seen mtime of `state_dir/profiles.json` (app deploy detection).
     profiles_mtime: Option<std::time::SystemTime>,
+    /// Cached profile floors: (pack mtime, profile id, floors). The adaptive
+    /// QoS tick samples every 3 s — re-reading and re-parsing
+    /// `profiles.json` each time was pure disk IO; the floors only change
+    /// when the pack changes.
+    floor_cache: Option<(
+        Option<std::time::SystemTime>,
+        String,
+        Option<freq_audit::Floors>,
+    )>,
     // environment + history
     env: EnvSnapshot,
     stats: Stats,

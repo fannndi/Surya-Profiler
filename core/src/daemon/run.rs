@@ -6,6 +6,9 @@ mod exit;
 mod startup;
 mod threads;
 
+#[cfg(test)]
+mod tests;
+
 /// Entry point for `surya-prof serve`.
 pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
     // Logging before the first chatter: level from SURYAPROFILER_LOG, file
@@ -41,7 +44,10 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
 
     let flags = LiveFlags::spawn();
     let bridge = Bridge::recover(state_dir, publisher.clone(), Some(flags.clone()));
-    let initial_active = Store::new(state_dir).load_state().active;
+    // A corrupt state file must fail closed (AGENTS rule 9): schedule the
+    // stock restore instead of reading as "no profile active". The
+    // placeholder is cleared when the scheduled restore completes.
+    let initial_active = startup::startup_active(&Store::new(state_dir), &publisher);
     // A crash can leave enabled=false while the engine state still says a
     // profile is active. Release the bridge holds below *and* write stock
     // back through the worker; holds alone do not undo CPU/GPU/IO tuning.
@@ -55,22 +61,7 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
     // the user currently wants the R&D switch enabled.
     bridge.reconcile_orphan_input_suspend();
 
-    // Crash recovery when the service was already disabled: `evaluate` will
-    // not run, so a leftover saver/input-suspend/thermal hold would otherwise
-    // survive forever. Release it once here; on failure keep the gate closed
-    // (safe) and leave the repair to `surya-prof clean`.
-    if !cfg.get().enabled && bridge.has_holds() {
-        publisher.log("bridge: config disabled; releasing stale holds");
-        let rep = bridge.release_all();
-        if rep.ok() {
-            bridge.resume();
-        } else {
-            publisher.log(&format!(
-                "bridge: stale hold release failed: {:?}",
-                rep.failures()
-            ));
-        }
-    }
+    startup::release_stale_holds(&bridge, &publisher, cfg.get().enabled);
 
     let (msg_tx, msg_rx): (Sender<Msg>, Receiver<Msg>) = mpsc::channel();
     let (work_tx, work_rx) = mpsc::channel::<Work>();
@@ -100,6 +91,7 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
         config_path: config_path.to_path_buf(),
         started: Instant::now(),
         profiles_mtime: mtime(&state_dir.join("profiles.json")),
+        floor_cache: None,
         env: EnvSnapshot::default(),
         stats: Stats::load(state_dir),
         power: power::PowerHistory::load(state_dir),

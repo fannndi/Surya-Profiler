@@ -131,7 +131,7 @@ impl Runtime {
                 self.emit_state(false);
                 // screen state changed: re-sync the MIUI saver gate (it is
                 // visibility-gated) without waiting for a decision.
-                let cfg = self.config.get().clone();
+                let cfg = self.config.get();
                 if cfg.enabled && !self.restoring {
                     let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
                 }
@@ -141,7 +141,11 @@ impl Runtime {
                 // the foreground package did not change (e.g. our own UI).
                 // Screen-off still uses the grace timer below.
                 if on {
-                    self.evaluate("screen", None);
+                    let fg = arbiter::decision_foreground(
+                        self.last_fg.as_deref(),
+                        self.last_real.as_deref(),
+                    );
+                    self.evaluate("screen", fg);
                 }
             }
             Command::UserPresent => {
@@ -162,14 +166,20 @@ impl Runtime {
                 self.peek_mw_now();
                 self.reclassify();
                 self.emit_state(false);
-                let cfg = self.config.get().clone();
+                let cfg = self.config.get();
                 if cfg.enabled && !self.restoring {
                     let _ = self.sync_tx.send(self.bridge_ctx(self.active.clone()));
                 }
                 // The panel is on and the keyguard is gone; re-evaluate now
                 // so a mapped app (or the base) replaces the sleep profile
-                // even when the foreground package is unchanged.
-                self.evaluate("unlock", None);
+                // even when the foreground package is unchanged. The override
+                // resolves a true overlay (SystemUI) to the app underneath —
+                // the same contract as the config path (rule 5).
+                let fg = arbiter::decision_foreground(
+                    self.last_fg.as_deref(),
+                    self.last_real.as_deref(),
+                );
+                self.evaluate("unlock", fg);
             }
             Command::Fg { pkg } => self.on_fg(pkg),
             Command::SetBase { profile } => {

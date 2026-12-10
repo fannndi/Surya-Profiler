@@ -4,6 +4,7 @@ use super::io::config_file_allowed;
 use super::map::{build_map_at, map_contains_owned_at, render_map};
 use super::profile::{BALANCE_TXT, GAME_TXT, POWERSAVE_TXT};
 use super::*;
+use crate::daemon::Publisher;
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -473,4 +474,109 @@ fn module_ships_are_detected() {
     );
     assert_eq!(s["clean"], json!(false));
     let _ = fs::remove_dir_all(&root);
+}
+
+// --- release ownership (bridge/thermal/release.rs) ---------------------------
+
+#[test]
+fn write_atomic_failure_leaves_no_surya_tmp_litter() {
+    // A failed install must not leave `thermal-map.surya-tmp` behind: it is
+    // not an owned name, so the foreign-file scan would flag our own
+    // garbage and `doctor --fix-thermal` would be needed to clean it.
+    let lock = crate::daemon::settings::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let root = tmp("write-atomic-litter");
+    let cfg_dir = root.join("data/vendor/thermal/config");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    std::env::set_var(crate::engine::env::SYSFS_ROOT_ENV, &root);
+
+    // Force the rename to fail: the target is a directory.
+    fs::create_dir_all(cfg_dir.join("thermal-map.conf")).unwrap();
+    let err = super::io::write_atomic(
+        &cfg_dir.join("thermal-map.conf"),
+        &crypt::encrypt(b"[0:thermal-normal.conf]"),
+    );
+    assert!(err.is_err(), "rename onto a directory must fail");
+    let litter: Vec<_> = fs::read_dir(&cfg_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("surya-tmp"))
+        .collect();
+    assert!(litter.is_empty(), "tmp litter left behind: {litter:?}");
+
+    // Success path: identical rewrites are skipped, real writes land with
+    // no tmp residue and 0644 permissions.
+    let body = crypt::encrypt(b"[0:thermal-normal.conf]");
+    let target = cfg_dir.join("thermal-balance.conf");
+    fs::remove_dir_all(cfg_dir.join("thermal-map.conf")).unwrap();
+    super::io::write_atomic(&target, &body).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), body);
+    assert!(
+        fs::read_dir(&cfg_dir)
+            .unwrap()
+            .flatten()
+            .all(|e| !e.file_name().to_string_lossy().contains("surya-tmp")),
+        "tmp residue after a successful write"
+    );
+
+    std::env::remove_var(crate::engine::env::SYSFS_ROOT_ENV);
+    drop(lock);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn release_passes_when_an_owned_map_survives_a_deleted_marker() {
+    // A foreign tool deleted our marker while our map survived and MIUI
+    // holds a scenario (camera = 12). `has_holds` and `cleanup_orphan` both
+    // count the owned map; the daemon release gate must too, or Service OFF
+    // can never finish (thermal_ok=false forever).
+    let lock = crate::daemon::settings::TEST_ENV_LOCK
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    let root = tmp("release-owned-map");
+    let state_dir = tmp("release-owned-state");
+    std::env::set_var(crate::engine::env::SYSFS_ROOT_ENV, &root);
+
+    let cfg_dir = root.join("data/vendor/thermal/config");
+    fs::create_dir_all(&cfg_dir).unwrap();
+    let sconfig = root.join("sys/class/thermal/thermal_message/sconfig");
+    fs::create_dir_all(sconfig.parent().unwrap()).unwrap();
+    fs::write(&sconfig, "12\n").unwrap();
+    fs::write(
+        cfg_dir.join("thermal-map.conf"),
+        crypt::encrypt(b"[0:thermal-normal.conf]\n[60:thermal-balance.conf]\n"),
+    )
+    .unwrap();
+    // No marker file: only the map content proves ownership.
+
+    let bridge = Bridge::recover(&state_dir, Publisher::new(), None);
+    let mut st = bridge.lock();
+    let released = bridge.release_thermal_locked(&mut st);
+    drop(st);
+
+    assert!(
+        released,
+        "an owned map must release despite the live MIUI scenario"
+    );
+    assert!(
+        !cfg_dir.join("thermal-map.conf").exists(),
+        "our map must be removed by the release"
+    );
+    assert_eq!(
+        fs::read_to_string(&sconfig).unwrap().trim(),
+        "12",
+        "the live MIUI scenario must be preserved (never fight camera)"
+    );
+
+    // Counterfactual: nothing owned -> the gate stays closed.
+    let bridge2 = Bridge::recover(&state_dir, Publisher::new(), None);
+    let mut st2 = bridge2.lock();
+    assert!(!bridge2.release_thermal_locked(&mut st2));
+
+    std::env::remove_var(crate::engine::env::SYSFS_ROOT_ENV);
+    drop(lock);
+    let _ = fs::remove_dir_all(&root);
+    let _ = fs::remove_dir_all(&state_dir);
 }

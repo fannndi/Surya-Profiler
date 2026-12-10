@@ -137,14 +137,9 @@ pub const FORBIDDEN_PREFIXES: &[&str] = &[
     "/sys/devices/platform/soc/1d84000.ufshc/clkscale_enable",
     "/sys/devices/platform/soc/1d84000.ufshc/clkgate_enable",
     "/sys/devices/platform/soc/1d84000.ufshc/hibern8_on_idle_enable",
-    // charger/parallel/USB power paths are micharge + charger-HW owned;
-    // our charge surface stays strictly under /battery.
-    "/sys/class/power_supply/main/",
-    "/sys/class/power_supply/dc/",
-    "/sys/class/power_supply/usb/",
-    "/sys/class/power_supply/bms/",
-    "/sys/class/power_supply/bq2597x-standalone/",
-    "/sys/class/power_supply/pc_port/",
+    // charger/parallel/USB power paths are micharge + charger-HW owned
+    // (main/dc/usb/bms/bq2597x-standalone/pc_port sub-trees included — the
+    // parent prefix above already rejects every path under power_supply).
 ];
 
 /// Forbidden exact keys (post-boot ROM blocks kept as hard rules even though

@@ -3,8 +3,14 @@
 use super::*;
 
 use super::super::SnapValue;
-use crate::engine::plan::build_plan;
+use crate::engine::plan::{build_plan_with_written, Plan};
+use crate::engine::probe::ProbeData;
 use crate::engine::profile::Profile;
+
+/// Test-only convenience wrapper: an empty `written` map (fresh engine).
+fn build_plan(prof: &Profile, probe: &ProbeData) -> Plan {
+    build_plan_with_written(prof, probe, false, &std::collections::BTreeMap::new())
+}
 
 #[test]
 fn migrate_pair_write_order_is_kernel_safe() {

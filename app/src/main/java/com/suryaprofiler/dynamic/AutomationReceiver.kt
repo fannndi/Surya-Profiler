@@ -38,9 +38,12 @@ class AutomationReceiver : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        val config = DynamicProfileConfig.get(context)
         Thread {
             try {
+                // Off the main thread: the first-touch config load (+ its
+                // normalize write) is disk IO that must not run in a
+                // broadcast receiver's main-thread slice.
+                val config = DynamicProfileConfig.get(context)
                 if (intent.action != ACTION_SET_PROFILE) return@Thread
                 val profile = intent.getStringExtra("profile")?.trim()
                 if (profile == null || profile !in PROFILES) {

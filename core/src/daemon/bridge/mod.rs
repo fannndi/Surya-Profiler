@@ -21,6 +21,7 @@ mod downscale;
 mod holds;
 mod input_suspend;
 mod lifecycle;
+mod release;
 mod store;
 mod sync;
 
@@ -104,6 +105,10 @@ pub(crate) struct State {
     downscale: downscale::DownscaleState,
     /// Optional global display preset (wm size/density).
     display: display::DisplayState,
+    /// Per-surface corruption flags from recovery: a corrupt side ledger
+    /// cannot reconstruct the user's original, so the surface must not
+    /// capture (it would recapture our own applied hold as the "original").
+    side_corrupt: SideCorrupt,
     /// Rebuild `/data` map/configs on the first thermal sync after a daemon
     /// restart so ROM updates and the 20–23 -> 60–63 migration are picked up.
     thermal_refresh_pending: bool,
@@ -113,6 +118,21 @@ pub(crate) struct State {
     /// Missing/corrupt restore state was found while a thermal takeover is
     /// live. Release remains available, but new thermal writes fail closed.
     holds_recovery_blocked: bool,
+}
+
+/// Which side ledger (`<surface>.json`) was corrupt at recovery.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct SideCorrupt {
+    pub(crate) affinity: bool,
+    pub(crate) animation: bool,
+    pub(crate) downscale: bool,
+    pub(crate) display: bool,
+}
+
+impl SideCorrupt {
+    fn any(&self) -> bool {
+        self.affinity || self.animation || self.downscale || self.display
+    }
 }
 
 impl Bridge {

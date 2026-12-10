@@ -107,7 +107,7 @@ pub fn spawn_fg(tx: Sender<Msg>) -> Option<Watcher> {
     let stdout = child.stdout.take()?;
     let alive = Arc::new(AtomicBool::new(true));
     let alive2 = alive.clone();
-    std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("watcher-foreground".into())
         .spawn(move || {
             let reader = std::io::BufReader::new(stdout);
@@ -125,9 +125,23 @@ pub fn spawn_fg(tx: Sender<Msg>) -> Option<Watcher> {
             }
             alive2.store(false, Ordering::Relaxed);
             let _ = tx.send(Msg::WatcherDown);
-        })
-        .ok()?;
-    Some(Watcher { child, alive })
+        });
+    match handle {
+        Ok(_) => Some(Watcher { child, alive }),
+        Err(e) => {
+            // A failed reader-thread spawn must not leak the logcat child:
+            // nobody drains its stdout, so the pipe wedges and the process
+            // lingers; the restart loop would leak one per attempt.
+            let _ = child.kill();
+            let _ = child.wait();
+            crate::logging::write(
+                crate::logging::Level::Warn,
+                "watcher",
+                &format!("foreground watcher thread spawn failed: {e}"),
+            );
+            None
+        }
+    }
 }
 
 /// One-shot peek of the current foreground package.

@@ -11,6 +11,7 @@ import com.suryaprofiler.protocol.PowerSample
 import com.suryaprofiler.protocol.PowerSnapshot
 import com.suryaprofiler.protocol.StatEntry
 import com.suryaprofiler.protocol.TopDrainSnapshot
+import com.suryaprofiler.protocol.UidSnapshot
 import com.suryaprofiler.protocol.WakeupsSnapshot
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -51,6 +52,12 @@ data class RestoredEvent(
     val displayOk: Boolean = true,
     /** Optional animation-scale restore succeeded. */
     val animationOk: Boolean = true,
+    /** MIUI saver follow restore succeeded (default true = absent on old daemons). */
+    val saverOk: Boolean = true,
+    /** R&D input-suspend restore succeeded. */
+    val inputSuspendOk: Boolean = true,
+    /** Thermal takeover release succeeded. */
+    val thermalOk: Boolean = true,
 )
 
 /** One threshold alert, kept for the Diagnostics/Power surfaces. */
@@ -86,6 +93,13 @@ object DynamicProfileState {
     /** Profile the daemon last applied (null until first decision). */
     val appliedProfile = MutableStateFlow<String?>(null)
 
+    /**
+     * Latest daemon `error` event (deferred applies, rejected commands).
+     * The UI surfaces it so a deferred `set_base` ("applies after screen
+     * off ends") is no longer misreported as a failed apply.
+     */
+    val daemonError = MutableStateFlow<String?>(null)
+
     // --- diagnostics ---------------------------------------------------------
 
     /** Latest environment sample (battery / thermal / GPU busy). */
@@ -112,6 +126,7 @@ object DynamicProfileState {
     val topDrain = MutableStateFlow<TopDrainSnapshot?>(null)
     val cpuNow = MutableStateFlow<CpuNowSnapshot?>(null)
     val cpufreq = MutableStateFlow<CpufreqSnapshot?>(null)
+    val uidInsight = MutableStateFlow<UidSnapshot?>(null)
     val batteryHealth = MutableStateFlow<BatteryHealthSnapshot?>(null)
 
     /** Newest alerts (oldest first, capped). */
@@ -133,6 +148,7 @@ object DynamicProfileState {
         topDrain.value = null
         cpuNow.value = null
         cpufreq.value = null
+        uidInsight.value = null
         batteryHealth.value = null
     }
 

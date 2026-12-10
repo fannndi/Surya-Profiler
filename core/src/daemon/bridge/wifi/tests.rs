@@ -32,7 +32,7 @@ fn disabled_resets_without_touching_wifi() {
         was_on: true,
         ..WifiState::default()
     };
-    assert!(!sync(&mut st, &ctx(false, false)));
+    assert_eq!(plan(&mut st, &ctx(false, false)), WifiAction::None);
     assert!(!st.screen_off);
     assert!(!st.was_on);
 }
@@ -45,8 +45,34 @@ fn screen_on_resets_the_capture() {
         failures: 1,
         ..WifiState::default()
     };
-    assert!(!sync(&mut st, &ctx(true, true)));
+    assert_eq!(plan(&mut st, &ctx(true, true)), WifiAction::None);
     assert!(!st.screen_off);
     assert!(!st.was_on);
     assert_eq!(st.failures, 0);
+}
+
+#[test]
+fn capture_precedes_any_reenable() {
+    let mut st = WifiState::default();
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::Capture);
+    // While the capture is pending, nothing else is planned (a lost capture
+    // must not re-enable).
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::None);
+    assert!(!apply(
+        &mut st,
+        &WifiAction::Capture,
+        WifiOutcome::Captured(true)
+    ));
+    // was_on=true -> the first verify after the capture...
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::Reenable);
+    // ...and the CHECK_EVERY cadence gates the next one.
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::None);
+}
+
+#[test]
+fn wifi_off_at_capture_never_reenables() {
+    let mut st = WifiState::default();
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::Capture);
+    apply(&mut st, &WifiAction::Capture, WifiOutcome::Captured(false));
+    assert_eq!(plan(&mut st, &ctx(false, true)), WifiAction::None);
 }

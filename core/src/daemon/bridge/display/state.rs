@@ -20,6 +20,22 @@ pub(crate) struct DisplayState {
     /// Transient: the live wm values were verified after the last start.
     #[serde(skip)]
     verified: bool,
+    /// Transient re-assert throttle: consecutive failed re-asserts and the
+    /// last attempt time. A broken `wm` must not be re-spawned on every
+    /// sync (2×5 s timeouts each) forever.
+    #[serde(skip)]
+    reassert_failures: u8,
+    #[serde(skip)]
+    reassert_cooldown: Option<std::time::Instant>,
+}
+
+/// Cooldown after failed re-asserts, by consecutive failure count.
+fn reassert_backoff(failures: u8) -> std::time::Duration {
+    match failures {
+        0 | 1 => std::time::Duration::ZERO,
+        2 => std::time::Duration::from_secs(60),
+        _ => std::time::Duration::from_secs(300),
+    }
 }
 
 impl DisplayState {
@@ -47,24 +63,37 @@ where
     };
     if st.applied.as_deref() == Some(desired) {
         if desired != "off" && !st.verified {
-            let host = Host::detect();
-            if let Some(p) = presets::find(desired) {
-                let size = format!("{}x{}", p.width, p.height);
-                let want_density = p.density.to_string();
-                let mismatch = host.read().is_none_or(|live| {
-                    live.size.as_deref() != Some(size.as_str())
-                        || live.density.as_deref() != Some(want_density.as_str())
-                });
-                if !mismatch {
-                    st.verified = true;
-                } else {
-                    match host.apply(&size, p.density) {
-                        Ok(()) => {
-                            st.verified = true;
-                            info(format!("display: re-asserted {size} @ {}dpi", p.density));
-                            return true;
+            let cooling = st
+                .reassert_cooldown
+                .is_some_and(|t| t.elapsed() < reassert_backoff(st.reassert_failures));
+            if !cooling {
+                let host = Host::detect();
+                if let Some(p) = presets::find(desired) {
+                    let size = format!("{}x{}", p.width, p.height);
+                    let want_density = p.density.to_string();
+                    let mismatch = host.read().is_none_or(|live| {
+                        live.size.as_deref() != Some(size.as_str())
+                            || live.density.as_deref() != Some(want_density.as_str())
+                    });
+                    if !mismatch {
+                        st.verified = true;
+                        st.reassert_failures = 0;
+                        st.reassert_cooldown = None;
+                    } else {
+                        match host.apply(&size, p.density) {
+                            Ok(()) => {
+                                st.verified = true;
+                                st.reassert_failures = 0;
+                                st.reassert_cooldown = None;
+                                info(format!("display: re-asserted {size} @ {}dpi", p.density));
+                                return true;
+                            }
+                            Err(e) => {
+                                warn(format!("display re-assert failed: {e}"));
+                                st.reassert_failures = st.reassert_failures.saturating_add(1);
+                                st.reassert_cooldown = Some(std::time::Instant::now());
+                            }
                         }
-                        Err(e) => warn(format!("display re-assert failed: {e}")),
                     }
                 }
             }
@@ -106,6 +135,8 @@ where
             info(format!("display: {size} @ {}dpi ({})", p.density, p.id));
             st.applied = Some(desired.to_string());
             st.verified = true;
+            st.reassert_failures = 0;
+            st.reassert_cooldown = None;
             // Best effort: the capture is already durable; losing the
             // `applied` marker only causes a re-apply next start.
             let _ = persist(st);
@@ -132,19 +163,21 @@ pub(crate) fn release(st: &mut DisplayState) -> Result<bool, String> {
         return Ok(false);
     }
     let host = Host::detect();
-    if st.verified {
-        if let Some(p) = st.applied.as_deref().and_then(presets::find) {
-            let want = WmSnapshot {
-                size: Some(format!("{}x{}", p.width, p.height)),
-                density: Some(p.density.to_string()),
-            };
-            if host.read().is_some_and(|live| live != want) {
-                warn("display changed by the user/MIUI; leaving the newer value".into());
-                st.applied = None;
-                st.original = None;
-                st.verified = false;
-                return Ok(true);
-            }
+    // Live-first even after a failed verify/restore or a daemon restart
+    // (`verified` is skip-serialized, so a recovered hold is never
+    // "verified"): a user change made while the hold was engaged must win
+    // over the stale capture.
+    if let Some(p) = st.applied.as_deref().and_then(presets::find) {
+        let want = WmSnapshot {
+            size: Some(format!("{}x{}", p.width, p.height)),
+            density: Some(p.density.to_string()),
+        };
+        if host.read().is_some_and(|live| live != want) {
+            warn("display changed by the user/MIUI; leaving the newer value".into());
+            st.applied = None;
+            st.original = None;
+            st.verified = false;
+            return Ok(true);
         }
     }
     let original = st.original.clone().unwrap_or_default();
@@ -159,6 +192,8 @@ pub(crate) fn release(st: &mut DisplayState) -> Result<bool, String> {
     st.applied = None;
     st.original = None;
     st.verified = false;
+    st.reassert_failures = 0;
+    st.reassert_cooldown = None;
     Ok(true)
 }
 

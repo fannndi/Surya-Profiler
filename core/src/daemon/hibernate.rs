@@ -57,8 +57,7 @@ pub fn run_cancellable(pkgs: &[String], mode: &str, cancel: &AtomicBool) -> Summ
             break;
         }
         out.attempted += 1;
-        let pids = background_pids(&proc_root, pkg);
-        if pids.is_empty() {
+        if !has_background_process(&proc_root, pkg) {
             out.skipped += 1;
             continue;
         }
@@ -114,12 +113,14 @@ fn has_visible(proc_root: &Path, pkg: &str) -> bool {
     false
 }
 
-/// PIDs of `pkg` that are not foreground/visible. Empty = nothing to do.
-pub fn background_pids(proc_root: &Path, pkg: &str) -> Vec<u32> {
+/// Any `pkg` process that is not foreground/visible (i.e. hibernatable)?
+/// The stop itself is package-scoped (`am kill|force-stop <pkg>`) — the
+/// pid list was never used per-pid, so the check only reports "there is
+/// something to stop".
+pub fn has_background_process(proc_root: &Path, pkg: &str) -> bool {
     let Ok(entries) = fs::read_dir(proc_root) else {
-        return Vec::new();
+        return false;
     };
-    let mut out = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry
             .file_name()
@@ -145,9 +146,9 @@ pub fn background_pids(proc_root: &Path, pkg: &str) -> Vec<u32> {
         if adj.is_some_and(|v| v <= 100) {
             continue;
         }
-        out.push(pid);
+        return true;
     }
-    out
+    false
 }
 
 fn stop_package(pkg: &str, mode: &str) -> bool {

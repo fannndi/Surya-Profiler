@@ -2,7 +2,7 @@
 
 use super::{load1, psi_cpu_some, write_release, Action, Observe};
 use crate::daemon::observer::{self, Scenario};
-use crate::daemon::{freq_audit, input, DaemonConfig, Runtime};
+use crate::daemon::{input, DaemonConfig, Runtime};
 use std::time::Instant;
 
 impl Runtime {
@@ -15,22 +15,25 @@ impl Runtime {
             return;
         }
         let now = Instant::now();
-        self.qos_release.set_adaptive(cfg.qos_release_adaptive);
+        let adaptive_on = cfg.qos_release_adaptive;
+        self.qos_release.set_adaptive(adaptive_on);
         if !self.qos_release.due(now) {
             return;
         }
         let Some(active) = self.active.clone() else {
             return;
         };
-        let Some(desired) = freq_audit::desired_floors(&self.state_dir, &active) else {
+        let Some(desired) = self.desired_floors_cached(&active) else {
             return;
         };
+        // Fresh immutable borrow: the cache write ended the tick's first one.
+        let cfg = self.config.get();
         let external = observer::read_floors().map(|f| (f.little_khz, f.big_khz));
         self.qos_release
             .observe_touch(input::read_touch_count(), now);
         let quiet = self.qos_release.quiet(now);
         let psi = psi_cpu_some();
-        let adaptive_ready = cfg.qos_release_adaptive && quiet.is_some() && psi.is_some();
+        let adaptive_ready = adaptive_on && quiet.is_some() && psi.is_some();
         let allowed = release_allowed(self, cfg, &active, adaptive_ready);
         let action = self.qos_release.observe(
             Observe {

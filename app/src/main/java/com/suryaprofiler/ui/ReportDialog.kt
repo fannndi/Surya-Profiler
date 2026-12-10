@@ -43,6 +43,28 @@ internal fun ReportDialog(report: ApplyReport, onDismiss: () -> Unit) {
                         "locked ${report.locked.size}",
                     style = MaterialTheme.typography.labelMedium,
                 )
+                if (report.mode == "restore") {
+                    // The per-surface hold release: exactly which surface
+                    // failed a Service-OFF restore (ReleaseReport).
+                    val holds = listOf(
+                        "saver" to report.saverOk,
+                        "input-suspend" to report.inputSuspendOk,
+                        "thermal" to report.thermalOk,
+                        "dev options" to report.devOptionsOk,
+                        "affinity" to report.affinityOk,
+                        "downscale" to report.downscaleOk,
+                        "display" to report.displayOk,
+                        "animation" to report.animationOk,
+                    )
+                    val failedHolds = holds.filter { !it.second }
+                    Text(
+                        if (failedHolds.isEmpty()) "all holds released" else
+                            "release failed: " + failedHolds.joinToString(", ") { it.first },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (failedHolds.isEmpty()) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (report.snapshotCreated) {
                     Text(
                         "Stock snapshot created before first write.",

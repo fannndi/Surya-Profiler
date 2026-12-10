@@ -120,6 +120,18 @@ fn restore_once(store: &Store, probe: &ProbeData) -> Result<ApplyReport, String>
             report.unchanged += 1;
             continue;
         }
+        // The stock baseline outlives kernels: a node captured on the
+        // previous build may not exist anymore (custom kernels drop the
+        // legacy sched tuning knobs). A node that cannot exist is skipped
+        // as locked — the same classification the plan uses — instead of
+        // failing the whole restore and wedging the service ON forever.
+        if !probe.entries.get(&key).map(|s| s.exists).unwrap_or(false) {
+            report.locked.push(LockedKey {
+                key: key.clone(),
+                reason: "node missing on this device; skipped on restore".into(),
+            });
+            continue;
+        }
         let mut res = WriteResult {
             key: key.clone(),
             path: path.to_string(),

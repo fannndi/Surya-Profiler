@@ -13,6 +13,24 @@ use crate::daemon::observer;
 use std::time::Instant;
 
 impl Runtime {
+    /// Profile floors with a pack-mtime cache: the adaptive QoS tick samples
+    /// every 3 s and re-reading + re-parsing `profiles.json` each sample was
+    /// pure disk IO for values that only change when the pack changes.
+    pub(in crate::daemon) fn desired_floors_cached(
+        &mut self,
+        profile_id: &str,
+    ) -> Option<super::Floors> {
+        let mtime = super::super::mtime(&self.state_dir.join("profiles.json"));
+        if let Some((cached_mtime, cached_profile, floors)) = &self.floor_cache {
+            if *cached_mtime == mtime && cached_profile == profile_id {
+                return *floors;
+            }
+        }
+        let floors = desired_floors(&self.state_dir, profile_id);
+        self.floor_cache = Some((mtime, profile_id.to_string(), floors));
+        floors
+    }
+
     /// Called from `supervise` every tick; the audit rate-limits itself.
     pub(in crate::daemon) fn freq_audit_tick(&mut self) {
         let cfg = self.config.get();
@@ -35,7 +53,8 @@ impl Runtime {
         let Some(active) = self.active.clone() else {
             return;
         };
-        let Some(desired) = desired_floors(&self.state_dir, &active) else {
+        let qos_release_on = cfg.qos_release;
+        let Some(desired) = self.desired_floors_cached(&active) else {
             return;
         };
         let live = live_floors();
@@ -52,7 +71,7 @@ impl Runtime {
             if held || external.is_none() {
                 if high {
                     if self.floor_audit.note_holder() {
-                        let owner = if cfg.qos_release {
+                        let owner = if qos_release_on {
                             "qos_release will clear it"
                         } else {
                             "not fighting it"
@@ -94,13 +113,7 @@ impl Runtime {
                 self.env.thermal_sconfig,
             ));
         }
-        match self.floor_audit.observe(
-            Observe {
-                high,
-                allowed: true,
-            },
-            now,
-        ) {
+        match self.floor_audit.observe(Observe { high }, now) {
             FloorAction::None => {}
             FloorAction::Restored => {
                 self.log("floor audit: floor back at the profile value");

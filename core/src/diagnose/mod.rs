@@ -107,10 +107,7 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
             local_pack.display().to_string(),
         )
     } else {
-        (
-            crate::DEFAULT_PROFILES_JSON.to_string(),
-            "embedded".to_string(),
-        )
+        (crate::DEFAULT_PROFILES_JSON.to_string(), "embedded".into())
     };
     match parse_profiles(&pack_text) {
         Ok(f) => r.check(
@@ -142,6 +139,10 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
         json!({ "present": present, "total": total, "device": p.device.device }),
     );
 
+    // --- kernel compatibility (a custom kernel may drop cataloged nodes) --------
+    let (kernel_ok, kernel_detail) = kernel_compat::run(state_dir);
+    r.check("kernel_compat", kernel_ok, true, kernel_detail);
+
     let root = crate::engine::env::default_root();
     let env = crate::engine::env::Sampler::new(&root).sample();
     env_checks::run(&mut r, &env);
@@ -150,15 +151,12 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
 
     // --- UFS health (informational, read-only) ---------------------------------
     let (storage_life, storage_eol) = crate::engine::env::storage_health();
+    let ufs_hint = "0x06 = 50–60% life used; eol 0x01 = <80% reserved blocks consumed";
     r.check(
         "storage_health",
         storage_life.is_some() || storage_eol.is_some(),
         false,
-        json!({
-            "life_time_estimation_a": storage_life,
-            "eol_info": storage_eol,
-            "hint": "0x06 = 50–60% life used; eol 0x01 = <80% reserved blocks consumed",
-        }),
+        json!({ "life_time_estimation_a": storage_life, "eol_info": storage_eol, "hint": ufs_hint }),
     );
 
     // --- MIUI background readiness (informational) ------------------------------
@@ -180,7 +178,6 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
         .map(|(n, rel)| json!({ "name": n, "exists": root.join(rel).exists() }))
         .collect();
     r.check("future_knobs", true, false, json!({ "paths": present }));
-
     // --- logcat epoch format (freshness arithmetic) -----------------------------
     let epoch_ok = crate::platform::run(
         "/system/bin/logcat",
@@ -288,6 +285,7 @@ pub fn run(state_dir: &Path, config_path: Option<&Path>, fix_thermal: bool) -> (
 mod battery;
 mod debug_env;
 mod env_checks;
+mod kernel_compat;
 mod miui;
 mod thermal_checks;
 mod thermal_files;

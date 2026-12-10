@@ -105,6 +105,9 @@ fn classify(path: &Path) -> Value {
 /// Ownership of one file inside `config` for scan/fix decisions. The write
 /// guard (`config_file_allowed`) is intentionally name-based; this predicate
 /// is evidence-based and is what decides whether a foreign ship is removed.
+/// Every `config_file_allowed` name is already handled above (the marker,
+/// the canonical map, the four profile configs), so an unknown name is
+/// never ours.
 fn owned_name(config: &Path, name: &str) -> bool {
     if name == MARKER_NAME {
         return config.join(MARKER_NAME).exists();
@@ -113,13 +116,10 @@ fn owned_name(config: &Path, name: &str) -> bool {
     if name == "thermal-map.conf" {
         return map_owned;
     }
-    if ThermalProfile::all()
+    ThermalProfile::all()
         .iter()
         .any(|p| p.config_name() == name)
-    {
-        return config.join(MARKER_NAME).exists() || map_owned;
-    }
-    config_file_allowed(name)
+        && (config.join(MARKER_NAME).exists() || map_owned)
 }
 
 fn entries_in(dir: &Path) -> Vec<Value> {

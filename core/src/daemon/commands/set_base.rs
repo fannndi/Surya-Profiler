@@ -6,7 +6,10 @@ use crate::daemon::worker::{self, Work};
 use std::time::Instant;
 
 impl Runtime {
-    pub(super) fn set_base(&mut self, profile: String) -> bool {
+    /// Returns `false` only when the caller must break its loop (never —
+    /// the on_command contract's only false case is Shutdown); every path
+    /// here either applies or reports an `error` event.
+    pub(super) fn set_base(&mut self, profile: String) {
         // A completed restore can be followed by a fresh enable; the
         // config write is the usual signal, but an automation tap may
         // arrive first.
@@ -18,14 +21,14 @@ impl Runtime {
             self.publisher.emit_reliable(&Event::Error {
                 msg: "set_base rejected: restore in progress".into(),
             });
-            return true;
+            return;
         }
         if !self.config.get().enabled {
             self.log("set_base: rejected while service is disabled");
             self.publisher.emit_reliable(&Event::Error {
                 msg: "set_base rejected: service disabled".into(),
             });
-            return true;
+            return;
         }
         // validate against the shipped profile set so a bad/tampered
         // value can never reach the engine (or the device).
@@ -34,7 +37,7 @@ impl Runtime {
             self.publisher.emit_reliable(&Event::Error {
                 msg: format!("set_base rejected: unknown profile '{profile}'"),
             });
-            return true;
+            return;
         }
         // the app writes config.json first; force-sync, then apply
         self.config.reload();
@@ -53,7 +56,7 @@ impl Runtime {
             self.publisher.emit_reliable(&Event::Error {
                 msg: format!("base {profile} saved; applies after {why} ends"),
             });
-            return true;
+            return;
         }
         self.log(&format!("set_base: {profile}"));
         let job = worker::Job {
@@ -68,7 +71,5 @@ impl Runtime {
             sticky: true,
         };
         let _ = self.work_tx.send(Work::Apply(job));
-
-        true
     }
 }

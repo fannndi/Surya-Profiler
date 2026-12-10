@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Absolute helper bins, overridable for host tests (same pattern as the
+/// daemon's `SURYAPROFILER_TASKSET_BIN`/`WM_BIN`).
+fn nsenter_bin() -> String {
+    std::env::var("SURYAPROFILER_NSENTER_BIN").unwrap_or_else(|_| "/system/bin/nsenter".into())
+}
+
+fn setprop_bin() -> String {
+    std::env::var("SURYAPROFILER_SETPROP_BIN").unwrap_or_else(|_| "/system/bin/setprop".into())
+}
+
 /// Optional fast apply: mount the patched jars in init's namespace and
 /// restart zygote. The caller loses its process on success.
 ///
@@ -40,7 +50,7 @@ pub fn apply_now() -> Result<(), String> {
     let mut mounted: Vec<&str> = Vec::new();
     for c in &m.components {
         let out = platform::run(
-            "/system/bin/nsenter",
+            &nsenter_bin(),
             &[
                 "-t",
                 "1",
@@ -60,7 +70,7 @@ pub fn apply_now() -> Result<(), String> {
             // mixed framework is worse than a clean failure.
             for path in mounted.iter().rev() {
                 let _ = platform::run(
-                    "/system/bin/nsenter",
+                    &nsenter_bin(),
                     &["-t", "1", "-m", "--", "/system/bin/umount", path],
                     Duration::from_secs(10),
                 );
@@ -79,7 +89,7 @@ pub fn apply_now() -> Result<(), String> {
     if !status().active {
         for path in mounted.iter().rev() {
             let _ = platform::run(
-                "/system/bin/nsenter",
+                &nsenter_bin(),
                 &["-t", "1", "-m", "--", "/system/bin/umount", path],
                 Duration::from_secs(10),
             );
@@ -88,7 +98,7 @@ pub fn apply_now() -> Result<(), String> {
     }
 
     let out = platform::run(
-        "/system/bin/setprop",
+        &setprop_bin(),
         &["ctl.restart", "zygote"],
         Duration::from_secs(5),
     )
@@ -118,6 +128,7 @@ pub fn unapply_now() -> Result<(), String> {
         ],
     };
     let mut failures = Vec::new();
+    let mut unmounted_any = false;
     for (path, patched_sha) in components {
         // Only umount a component whose live copy is our patched one; umount
         // of a never-mounted jar returns EINVAL and would otherwise abort
@@ -130,20 +141,21 @@ pub fn unapply_now() -> Result<(), String> {
             continue;
         }
         let out = platform::run(
-            "/system/bin/nsenter",
+            &nsenter_bin(),
             &["-t", "1", "-m", "--", "/system/bin/umount", &path],
             Duration::from_secs(10),
         );
-        if out.as_ref().is_none_or(|o| !o.success()) {
-            // Without a manifest we cannot prove the component was mounted;
-            // preserve the old tolerant behavior for that case.
-            if patched_sha.is_some() {
-                failures.push(format!(
-                    "{path}: {}",
-                    out.map(|o| o.stderr_lossy().trim().to_string())
-                        .unwrap_or_else(|| "spawn failed".into())
-                ));
-            }
+        let success = out.as_ref().is_some_and(|o| o.success());
+        if success {
+            unmounted_any = true;
+        } else if patched_sha.is_some() {
+            // With a manifest we can prove the component was mounted, so a
+            // failed umount is a real failure.
+            failures.push(format!(
+                "{path}: {}",
+                out.map(|o| o.stderr_lossy().trim().to_string())
+                    .unwrap_or_else(|| "spawn failed".into())
+            ));
         }
     }
     if !failures.is_empty() {
@@ -152,8 +164,14 @@ pub fn unapply_now() -> Result<(), String> {
             failures.join("; ")
         ));
     }
+    if !unmounted_any {
+        // Without a manifest a failed umount is indistinguishable from a
+        // never-mounted jar (EINVAL). Restarting zygote then would kill
+        // every app for a no-op — report "nothing to undo" instead.
+        return Ok(());
+    }
     let out = platform::run(
-        "/system/bin/setprop",
+        &setprop_bin(),
         &["ctl.restart", "zygote"],
         Duration::from_secs(5),
     )

@@ -70,7 +70,7 @@ fn jar_repack_preserves_other_entries() {
     let output = dir.join("out.jar");
     {
         let mut w = zip::ZipWriter::new(File::create(&input).unwrap());
-        let opts =
+        let opts: zip::write::FileOptions<'_, ()> =
             zip::write::FileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         w.start_file("classes.dex", opts).unwrap();
         w.write_all(FIXTURE).unwrap();
@@ -135,4 +135,45 @@ fn boot_script_has_the_hash_gate_and_bind_mount() {
     assert!(script.contains("aaaa"));
     assert!(script.contains("bbbb"));
     assert!(script.contains("boot counter"));
+}
+
+#[test]
+fn unapply_without_a_mount_skips_the_zygote_restart() {
+    // No manifest + never-mounted jars (umount answers failure): restarting
+    // zygote would kill every app for a no-op. The undo must report
+    // success without touching setprop.
+    let dir = tmpdir("unapply-nomount");
+    let prop_flag = dir.join("setprop-ran");
+    fs::write(
+        dir.join("nsenter.sh"),
+        "#!/bin/sh\nexit 1\n", // every umount fails (EINVAL-equivalent)
+    )
+    .unwrap();
+    fs::write(
+        dir.join("setprop.sh"),
+        format!(
+            "#!/bin/sh\ntouch {:?}\nexit 0\n",
+            prop_flag.display().to_string()
+        ),
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for s in ["nsenter.sh", "setprop.sh"] {
+            fs::set_permissions(dir.join(s), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    std::env::set_var("SURYAPROFILER_NSENTER_BIN", dir.join("nsenter.sh"));
+    std::env::set_var("SURYAPROFILER_SETPROP_BIN", dir.join("setprop.sh"));
+    let result = super::apply::unapply_now();
+    std::env::remove_var("SURYAPROFILER_NSENTER_BIN");
+    std::env::remove_var("SURYAPROFILER_SETPROP_BIN");
+
+    assert!(result.is_ok(), "{result:?}");
+    assert!(
+        !prop_flag.exists(),
+        "zygote must not be restarted for a no-op undo"
+    );
+    let _ = fs::remove_dir_all(&dir);
 }

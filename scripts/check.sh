@@ -27,4 +27,7 @@ echo "== architecture =="
 echo "== kotlin unit tests + APK =="
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 
+echo "== android lint (errors fail; warnings informational) =="
+./gradlew :app:lintDebug
+
 echo "== ok =="

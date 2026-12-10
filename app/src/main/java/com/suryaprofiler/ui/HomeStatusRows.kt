@@ -102,6 +102,17 @@ internal fun ServiceRow(state: HomeUiState, onToggle: (Boolean) -> Unit) {
                     color = if (state.serviceRunning) MaterialTheme.colorScheme.primary
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                val daemonError by
+                    com.suryaprofiler.dynamic.DynamicProfileState.daemonError
+                        .collectAsStateWithLifecycle()
+                if (daemonError != null) {
+                    Text(
+                        daemonError!!,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                    )
+                }
             }
             Switch(
                 checked = state.serviceEnabled,

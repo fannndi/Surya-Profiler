@@ -44,6 +44,7 @@ sealed interface DaemonEvent {
     data class TopDrain(val snapshot: TopDrainSnapshot) : DaemonEvent
     data class CpuNow(val snapshot: CpuNowSnapshot) : DaemonEvent
     data class Cpufreq(val snapshot: CpufreqSnapshot) : DaemonEvent
+    data class Uid(val snapshot: UidSnapshot) : DaemonEvent
     data class Battery(val snapshot: BatteryHealthSnapshot) : DaemonEvent
 
     data class Alert(
@@ -152,6 +153,7 @@ sealed interface DaemonEvent {
             "top_drain" -> InsightParse.topDrain(json)?.let(::TopDrain) ?: Unknown(json)
             "cpu_now" -> InsightParse.cpuNow(json)?.let(::CpuNow) ?: Unknown(json)
             "cpufreq" -> InsightParse.cpufreq(json)?.let(::Cpufreq) ?: Unknown(json)
+            "uid" -> InsightParse.uid(json)?.let(::Uid) ?: Unknown(json)
             "battery" -> InsightParse.battery(json)?.let(::Battery) ?: Unknown(json)
 
             "alert" -> Alert(

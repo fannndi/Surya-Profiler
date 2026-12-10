@@ -191,10 +191,18 @@ impl Bridge {
                 ];
                 let mut ok = true;
                 for (key, value) in pairs {
-                    let v = value.as_deref().unwrap_or("0");
-                    if let Err(e) = settings::put_verified("global", key, v) {
+                    // A key captured as absent must be deleted on release,
+                    // not restored as a fabricated "0" — a value the user
+                    // never had (the framework default for the developer
+                    // settings master switch is on). Same contract as the
+                    // animation-scale hold.
+                    let res = match value.as_deref() {
+                        Some(v) => settings::put_verified("global", key, v),
+                        None => settings::delete_verified("global", key),
+                    };
+                    if let Err(e) = res {
                         ok = false;
-                        self.log_event(format!("developer-options restore {key}={v} failed: {e}"));
+                        self.log_event(format!("developer-options restore {key} failed: {e}"));
                     }
                 }
                 if ok {

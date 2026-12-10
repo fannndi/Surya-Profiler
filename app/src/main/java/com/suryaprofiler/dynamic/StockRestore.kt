@@ -2,6 +2,7 @@ package com.suryaprofiler.dynamic
 
 import com.suryaprofiler.core.ApplyReport
 import com.suryaprofiler.core.Tuner
+import com.suryaprofiler.core.runCatchingSuspend
 import com.suryaprofiler.protocol.DaemonCommands
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -19,7 +20,7 @@ object StockRestore {
 
     suspend fun restore(): ApplyReport? {
         if (!DaemonLink.connected()) {
-            return runCatching { Tuner.restore() }.getOrNull()
+            return runCatchingSuspend { Tuner.restore() }.getOrNull()
         }
         var event = restoreViaDaemon()
         if (event?.ok != true) {
@@ -50,5 +51,13 @@ object StockRestore {
         ok = ok,
         snapshotCreated = false,
         active = null,
+        saverOk = saverOk,
+        inputSuspendOk = inputSuspendOk,
+        thermalOk = thermalOk,
+        devOptionsOk = devOptionsOk,
+        affinityOk = affinityOk,
+        downscaleOk = downscaleOk,
+        displayOk = displayOk,
+        animationOk = animationOk,
     )
 }

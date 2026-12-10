@@ -1,9 +1,9 @@
 //! OS-backed instance guard: one daemon/CLI writer per state dir.
 //!
-//! `daemon.lock` is persistent and never unlinked. `flock` closes the
-//! create-new/unlink race; `daemon.pid` is retained only for diagnostics.
+//! `daemon.lock` is persistent and never unlinked. `flock` (std's native
+//! `File::try_lock`, Rust 1.89+) closes the create-new/unlink race;
+//! `daemon.pid` is retained only for diagnostics.
 
-use fs2::FileExt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -79,15 +79,12 @@ fn lock_busy_error(state_dir: &Path, lock_path: &Path) -> String {
 }
 
 fn try_exclusive(file: &std::fs::File, lock_path: &Path) -> Result<(), String> {
-    file.try_lock_exclusive().map_err(|e| {
-        if e.kind() == std::io::ErrorKind::WouldBlock {
-            lock_busy_error(
-                lock_path.parent().unwrap_or_else(|| Path::new(".")),
-                lock_path,
-            )
-        } else {
-            format!("{}: lock: {e}", lock_path.display())
-        }
+    file.try_lock().map_err(|e| match e {
+        std::fs::TryLockError::WouldBlock => lock_busy_error(
+            lock_path.parent().unwrap_or_else(|| Path::new(".")),
+            lock_path,
+        ),
+        std::fs::TryLockError::Error(e) => format!("{}: lock: {e}", lock_path.display()),
     })
 }
 

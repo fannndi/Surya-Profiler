@@ -7,6 +7,7 @@ import com.suryaprofiler.core.Profile
 import com.suryaprofiler.core.RootBridge
 import com.suryaprofiler.core.Tuner
 import com.suryaprofiler.core.parseProfiles
+import com.suryaprofiler.core.runCatchingSuspend
 import com.suryaprofiler.dynamic.DaemonLink
 import com.suryaprofiler.dynamic.DynamicProfileConfig
 import com.suryaprofiler.dynamic.DynamicProfileState
@@ -208,7 +209,7 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             // process death mid-restore is retried here.
             if (!config.enabled && !DynamicProfileState.running.value) {
                 if (config.restorePending) {
-                    val report = runCatching { Tuner.restore() }.getOrNull()
+                    val report = runCatchingSuspend { Tuner.restore() }.getOrNull()
                     if (report?.ok == true && config.confirmServiceOff()) {
                         // OFF confirmed; maybeStartService() will stay off.
                     } else {

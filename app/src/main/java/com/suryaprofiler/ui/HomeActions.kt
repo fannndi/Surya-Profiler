@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.suryaprofiler.core.ApplyReport
 import com.suryaprofiler.core.Profile
 import com.suryaprofiler.core.Tuner
+import com.suryaprofiler.core.runCatchingSuspend
 import com.suryaprofiler.dynamic.DaemonLink
 import com.suryaprofiler.dynamic.DynamicProfileService
 import com.suryaprofiler.dynamic.ServiceOffCoordinator
@@ -117,7 +118,7 @@ internal fun HomeViewModel.setServiceEnabled(v: Boolean) {
             if (_state.value.busy != null) return
             _state.update { it.copy(busy = "restore-pending", error = null) }
             viewModelScope.launch(Dispatchers.IO) {
-                val report = runCatching { StockRestore.restore() }.getOrNull()
+                val report = runCatchingSuspend { StockRestore.restore() }.getOrNull()
                 if (report?.ok == true && config.confirmServiceOff()) {
                     startServiceEnabledNow()
                 } else {

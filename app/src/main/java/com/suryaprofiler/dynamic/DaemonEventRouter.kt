@@ -48,6 +48,8 @@ class DaemonEventRouter(
                 if (event.ok) {
                     DynamicProfileState.appliedProfile.value = event.profile
                     DynamicProfileState.reason.value = reason
+                    // A decision completed: a queued deferral notice is stale.
+                    DynamicProfileState.daemonError.value = null
                     onNotify(event.profile, reason)
                 } else {
                     val detail = event.error?.let { ": ${it.take(80)}" } ?: ""
@@ -81,6 +83,8 @@ class DaemonEventRouter(
             is DaemonEvent.CpuNow -> DynamicProfileState.cpuNow.value = event.snapshot
 
             is DaemonEvent.Cpufreq -> DynamicProfileState.cpufreq.value = event.snapshot
+
+            is DaemonEvent.Uid -> DynamicProfileState.uidInsight.value = event.snapshot
 
             is DaemonEvent.Battery -> DynamicProfileState.batteryHealth.value = event.snapshot
 
@@ -130,10 +134,16 @@ class DaemonEventRouter(
                     downscaleOk = event.downscaleOk,
                     displayOk = event.displayOk,
                     animationOk = event.animationOk,
+                    saverOk = event.saverOk,
+                    inputSuspendOk = event.inputSuspendOk,
+                    thermalOk = event.thermalOk,
                 ),
             )
 
-            is DaemonEvent.Error -> Log.w(TAG, "daemon error: ${event.msg}")
+            is DaemonEvent.Error -> {
+                Log.w(TAG, "daemon error: ${event.msg}")
+                DynamicProfileState.daemonError.value = event.msg
+            }
             is DaemonEvent.Pong, is DaemonEvent.Bye ->
                 Log.d(TAG, "daemon: ${ev.optString("event")}")
             is DaemonEvent.Decision, is DaemonEvent.Unknown -> Unit

@@ -5,17 +5,24 @@
 //! overlay, not a permanent pin — a wake pins ~1.25/0.98 GHz for ~10 s and
 //! an app-launch boost for ~40+ s, then perfd RELEASES and the previous
 //! floor (ours) reads back. Fighting it on screen would cut legitimate
-//! boost windows (hard rule 1). What MIUI never fixes by itself is a floor
-//! left high while the screen is OFF — and nothing re-wrote it until the
-//! 30-minute watchdog. So the audit acts ONLY during screen-off:
+//! boost windows (hard rule 1). The runtime glue therefore splits the
+//! policy from the state machine:
 //!
-//! - screen-off + floor above the active (sleep) profile floor for >30 s
-//!   → log full context → re-assert through `evaluate("freq_audit")` (a
-//!   forced, guarded, single-writer apply; only drifted keys are rewritten);
+//! - screen-on while `msm_performance` holds a floor → log once per episode,
+//!   never fight (the overlay releases on its own; qos_release may clear it);
+//! - screen-on after the release (floorless) with a stale higher
+//!   `scaling_min` → repair through the normal grace;
+//! - screen-off + floor above the active profile floor for >30 s → log full
+//!   context → re-assert through `evaluate("freq_audit")` (a forced,
+//!   guarded, single-writer apply; only drifted keys are rewritten) — this
+//!   also covers the wake-while-locked case;
 //! - a re-assert that does not stick grows a backoff (30 s → 300 s cap)
 //!   and is reported as "external floor holder suspected" instead of
-//!   looping;
-//! - screen-on drift is logged once per episode (visibility), never fought.
+//!   looping.
+//!
+//! Other guards (MIUI performance mode, service enabled, restoring,
+//! reconciled) are enforced by `freq_audit_tick` before the state machine
+//! runs; `allowed` was removed because every production call passed `true`.
 
 use crate::engine::apply::Store;
 use std::path::Path;
@@ -25,9 +32,6 @@ use std::time::{Duration, Instant};
 pub struct Observe {
     /// Live floor is above the active profile's floor.
     pub high: bool,
-    /// The audit may act here (no mapped app in front, not locked while
-    /// awake, no MIUI performance mode, service enabled, not restoring).
-    pub allowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,10 +101,6 @@ impl FloorAudit {
 
     /// Feed one observation; returns what the daemon should do.
     pub fn observe(&mut self, o: Observe, now: Instant) -> FloorAction {
-        if !o.allowed {
-            self.reset_episode();
-            return FloorAction::None;
-        }
         if !o.high {
             if self.attempts > 0 {
                 self.reset_episode();

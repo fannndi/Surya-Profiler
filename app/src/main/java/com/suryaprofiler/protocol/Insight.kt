@@ -74,6 +74,24 @@ data class CpufreqSnapshot(
     val big: PolicyResidency?,
 )
 
+/** One `/proc/uid_time_in_state` row (summary; per-freq detail stays CLI). */
+data class UidRow(
+    val uid: Long,
+    val pkg: String?,
+    val totalTicks: Long,
+    val littleTicks: Long,
+    val bigTicks: Long,
+    val topKhz: Int,
+    val topPct: Double,
+)
+
+data class UidSnapshot(
+    val source: String,
+    val littleFreqs: List<Int>,
+    val bigFreqs: List<Int>,
+    val rows: List<UidRow>,
+)
+
 data class BatteryHealthSnapshot(
     val healthCode: Int?,
     val health: String?,
@@ -171,6 +189,34 @@ object InsightParse {
         return CpufreqSnapshot(
             little = residency(s.optJSONObject("little")),
             big = residency(s.optJSONObject("big")),
+        )
+    }
+
+    fun uid(ev: JSONObject): UidSnapshot? {
+        val s = ev.optJSONObject("snapshot") ?: return null
+        val rows = s.optJSONArray("rows")?.let { arr ->
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    add(
+                        UidRow(
+                            uid = o.optLong("uid"),
+                            pkg = o.strOrNull("package"),
+                            totalTicks = o.optLong("total_ticks"),
+                            littleTicks = o.optLong("little_ticks"),
+                            bigTicks = o.optLong("big_ticks"),
+                            topKhz = o.optInt("top_khz"),
+                            topPct = o.optDouble("top_pct"),
+                        ),
+                    )
+                }
+            }
+        } ?: emptyList()
+        return UidSnapshot(
+            source = s.optString("source", "/proc/uid_time_in_state"),
+            littleFreqs = s.intList("little_freqs"),
+            bigFreqs = s.intList("big_freqs"),
+            rows = rows,
         )
     }
 

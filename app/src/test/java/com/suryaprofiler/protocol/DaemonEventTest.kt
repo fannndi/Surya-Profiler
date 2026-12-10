@@ -190,4 +190,22 @@ class DaemonEventTest {
         assertEquals(false, ev.ok)
         assertEquals(false, ev.inputSuspendOk)
     }
+
+    @Test fun uidCarriesResidencyRows() {
+        val ev = DaemonEvent.parse(
+            JSONObject(
+                """{"event":"uid","snapshot":{"source":"/proc/uid_time_in_state",
+                   "little_freqs":[576000,1248000],"big_freqs":[652800,979200],
+                   "rows":[{"uid":10123,"package":"com.example.game",
+                            "total_ticks":1000,"little_ticks":400,"big_ticks":600,
+                            "top_khz":979200,"top_pct":60.0}]}}""",
+            ),
+        ) as DaemonEvent.Uid
+        assertEquals("/proc/uid_time_in_state", ev.snapshot.source)
+        val row = ev.snapshot.rows.single()
+        assertEquals(10123, row.uid)
+        assertEquals("com.example.game", row.pkg)
+        assertEquals(600, row.bigTicks)
+        assertEquals(979200, row.topKhz)
+    }
 }

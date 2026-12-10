@@ -24,12 +24,6 @@ pub struct Profile {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProfilesFile {
     pub schema: u32,
-    #[serde(default)]
-    pub name: String,
-    #[serde(default)]
-    pub device: String,
-    #[serde(default)]
-    pub rom: String,
     pub profiles: Vec<Profile>,
 }
 

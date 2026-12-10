@@ -108,17 +108,23 @@ fun AppsProfileScreen(vm: DynamicProfileViewModel, onBack: () -> Unit) {
                     CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 3.dp)
                 }
             } else {
-                val filtered = vm.filteredApps().filter { app ->
-                    when (filter) {
-                        AppFilter.ALL -> true
-                        AppFilter.GAMES -> app.isGame
-                        AppFilter.CONFIGURED -> appMap.containsKey(app.pkg)
+                // remember(): two 400+-element passes per recomposition were
+                // wasted work; recompute only when an input actually changes.
+                val filtered = remember(state.apps, state.query, filter, appMap, vm) {
+                    vm.filteredApps().filter { app ->
+                        when (filter) {
+                            AppFilter.ALL -> true
+                            AppFilter.GAMES -> app.isGame
+                            AppFilter.CONFIGURED -> appMap.containsKey(app.pkg)
+                        }
                     }
                 }
-                val suggestions = if (state.query.isBlank() && filter != AppFilter.CONFIGURED) {
-                    state.apps.filter { it.isGame && !appMap.containsKey(it.pkg) }.take(5)
-                } else {
-                    emptyList()
+                val suggestions = remember(state.apps, state.query, filter, appMap) {
+                    if (state.query.isBlank() && filter != AppFilter.CONFIGURED) {
+                        state.apps.filter { it.isGame && !appMap.containsKey(it.pkg) }.take(5)
+                    } else {
+                        emptyList()
+                    }
                 }
                 LazyColumn(
                     Modifier.fillMaxSize(),

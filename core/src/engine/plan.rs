@@ -51,17 +51,6 @@ mod freq;
 use freq::freq_shift_is_ours;
 pub use freq::write_rank;
 
-pub fn build_plan(profile: &Profile, probe: &ProbeData) -> Plan {
-    build_plan_with_written(profile, probe, false, &BTreeMap::new())
-}
-
-/// Same as [`build_plan`] (`exact_freq = true` used by the reconcile pass:
-/// leftover FreqMin/FreqMax values are rewritten, not accepted as "external
-/// QoS winning").
-pub fn build_plan_opt(profile: &Profile, probe: &ProbeData, exact_freq: bool) -> Plan {
-    build_plan_with_written(profile, probe, exact_freq, &BTreeMap::new())
-}
-
 /// Plan builder with the engine's last verified writes.
 ///
 /// `written` distinguishes a frequency cap/floor this engine wrote earlier

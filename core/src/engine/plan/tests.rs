@@ -4,6 +4,17 @@ use super::*;
 
 use crate::engine::testutil::{empty_probe, entry_state, fake_probe, profile};
 
+/// Test-only convenience wrapper: an empty `written` map (fresh engine).
+fn build_plan(p: &Profile, probe: &ProbeData) -> Plan {
+    build_plan_with_written(p, probe, false, &BTreeMap::new())
+}
+
+/// Reconcile semantics for tests: `exact_freq = true` rewrites leftover
+/// FreqMin/FreqMax values instead of accepting them as "external QoS wins".
+fn build_plan_opt(p: &Profile, probe: &ProbeData, exact_freq: bool) -> Plan {
+    build_plan_with_written(p, probe, exact_freq, &BTreeMap::new())
+}
+
 #[test]
 fn forbidden_key_voids_plan() {
     let p = profile(&[("vm.swappiness", "50")]);
@@ -272,6 +283,71 @@ fn freq_max_keeps_a_stricter_external_cap() {
     let written: BTreeMap<String, String> = [(
         "policy0.scaling_max_freq".to_string(),
         "1708800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Unchanged);
+}
+
+#[test]
+fn freq_max_keeps_a_thermal_cap_below_1mhz_against_a_longer_written_cap() {
+    // Lexicographic ordering would say "979200" >= "1708800" and restore the
+    // cap on every apply while a sub-1 MHz thermal/QoS cap holds; the numeric
+    // rule must keep it (the stricter external cap still wins).
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "979200"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1708800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Unchanged);
+}
+
+#[test]
+fn freq_max_restores_an_miui_cap_above_the_numeric_written_cap() {
+    // MIUI raised the cap above the previous profile's verified write; the
+    // numeric rule must restore the profile value (not keep the clamp).
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "2304000"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1612800".to_string(),
+    )]
+    .into_iter()
+    .collect();
+    let plan = build_plan_with_written(&p, &probe, false, &written);
+    assert_eq!(plan.ops[0].status, OpStatus::Ok);
+}
+
+#[test]
+fn freq_max_keeps_a_thermal_cap_under_a_7digit_written_cap() {
+    // Same harmful direction as the 979200 case with another real sub-1 MHz
+    // OPP: "806400" >= "1612800" lexicographically, but numerically the
+    // stricter external cap must still win.
+    use std::collections::BTreeMap;
+    let p = profile(&[("policy0.scaling_max_freq", "1708800")]);
+    let mut probe = fake_probe();
+    probe.entries.insert(
+        "policy0.scaling_max_freq".into(),
+        entry_state(true, "806400"),
+    );
+    let written: BTreeMap<String, String> = [(
+        "policy0.scaling_max_freq".to_string(),
+        "1612800".to_string(),
     )]
     .into_iter()
     .collect();

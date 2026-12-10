@@ -4,6 +4,100 @@
 > (`EVIDENCE-DEVICE`, `EVIDENCE-THERMAL`, `HISTORY`, `OPEN-QUESTIONS`);
 > older entries below still name the original paths.
 
+## 0.17.1 — 2026-12-10 (audit hardening, kernel compatibility)
+
+### Audit fixes (full-repo audit: engine, daemon, bridges, CLI/privacy, Kotlin, cross-cutting)
+
+- **Numeric cap ownership (P0):** `freq_shift_is_ours` compared kHz strings
+  lexicographically, so a sub-1 MHz thermal/QoS cap ("979200" >= "1708800")
+  read as *ours to restore* and every apply rewrote `scaling_max_freq`
+  during throttling. Caps now compare numerically; the stricter external
+  cap still wins (rule 2).
+- **Corrupt `state.json` + service OFF (P0):** startup used the lenient
+  reader and skipped the mandated stock restore (rule 9). Startup now
+  fails closed (`startup_active`, same contract as `engine_driver`).
+- **Kotlin Service-OFF cancellation (P0):** `runCatching` swallowed
+  `CancellationException`, flipping `enabled=true` while the CLI restore
+  ran unsupervised. `runCatchingSuspend` rethrows it so
+  `restore_pending` survives for the next launch.
+- **Thermal release gate (P0):** the release gate ignored an owned map
+  whose marker a foreign tool deleted, wedging Service OFF ON forever.
+  It now counts `map_contains_owned()` like `has_holds`/`cleanup_orphan`.
+- **Developer-options restore (P0):** a key captured as absent was
+  restored as a fabricated `0`; both restore paths now `delete` it
+  (the animation hold's contract).
+- **Thermal `write_atomic` (P0):** tmp cleanup + fsync + dir sync; a
+  failed install no longer litters `.surya-tmp` into the foreign-file
+  scan. **Corrupt side ledger (P0):** a corrupt `display.json` etc. now
+  blocks its surface from capturing (fail closed) instead of recapturing
+  our own hold as the user's "original".
+- P1: logcat child leak on reader-thread spawn failure; stock capture
+  waits one launch boost (~45 s) and fails closed instead of recording a
+  boosted floor as stock; `privacy unapply` skips the zygote restart on a
+  no-op undo (new `SURYAPROFILER_NSENTER_BIN`/`_SETPROP_BIN` test knobs);
+  animation/display release is live-first after a failed verify or
+  restart; wake/unlock re-evaluations bypass the apply backoff and pass
+  the decision-foreground override (rule 5); the Wi-Fi keeper runs its
+  ~11 s IO outside the bridge mutex (`plan`/`execute`/`apply`); the
+  display re-assert loop got a backoff; receiver/Tile/automation config
+  IO moved off the main thread with a serial send queue.
+- Dead code removed (`build_plan`/`build_plan_opt`, lenient `load_stock`,
+  `Kind::FlagYN` handling stays as documented headroom, `Observe.allowed`,
+  `PowerTick.interval_ms`, `set_base`'s dead return, `background_pids`
+  shape → `has_background_process`, unused `ping()`, vestigial
+  `kotlin-android` alias, shadowed power_supply prefixes) and doc drift
+  fixed (schema-3, 92 catalog entries, freq-audit header, six missing
+  host-sim env vars in the AGENTS table).
+
+### Kernel compatibility (custom-kernel workflow)
+
+- **Restore skips a node the kernel dropped as `locked`** (the plan's
+  "node missing on this device" rule) instead of failing the whole
+  restore — the stock baseline outlives kernels, and a custom build
+  without the legacy `kernel.sched_*` knobs can now complete Service OFF
+  (`ok=true wrote=13 failed=0` on the rebuilt 4.14.206).
+- **`doctor kernel_compat` check:** inventories every cataloged node the
+  deployed pack + stock baseline touch, lists the missing ones, and fails
+  critically only when a core freq/governor node is absent.
+
+### Optimizations
+
+- `guard_path` membership is a hash set (O(1) vs an O(n²) linear scan on
+  every plan key); profile floors are cached per pack mtime (the 3 s
+  adaptive QoS tick no longer re-reads `profiles.json`); the four
+  `persist_*_state` bodies collapsed into one generic helper; decision
+  paths borrow `DaemonConfig` instead of cloning it (with its three
+  BTreeMaps); the identity-lock dependency moved to std's native
+  `File::try_lock` (fs2 dropped); Kotlin: `remember()` filters on the
+  Apps screen, single power-watch send + per-connection battery snapshot
+  on Power, charge sessions keyed on history (not the 3 s live sample),
+  async app labels (binder out of composition).
+
+### Kotlin surfacing
+
+- `restored` per-surface flags (`saver_ok`/`input_suspend_ok`/`thermal_ok`
+  and the rest of `ReleaseReport`) reach the Service-OFF report dialog
+  ("all holds released" / "release failed: …"); daemon `error` events land
+  in a `daemonError` StateFlow (cleared on the next applied event and on
+  service stop) and render under the Service row, so a deferred
+  `set_base` is no longer misreported as a failed apply.
+
+### Contract fixtures + additive surfaces
+
+- **Protocol golden files:** every cheap-to-construct event's serialized
+  shape is checked in under `core/tests/fixtures/protocol/` — the Rust
+  `protocol_fixtures` test asserts the wire shape, and a Kotlin
+  `ProtocolFixtureTest` parses the SAME files (a wire change now fails
+  both sides in one commit instead of drifting past the parser as a
+  silent `Unknown`). Regenerate with `UPDATE_PROTOCOL_FIXTURES=1`.
+- **`uid` insight reaches the app** (documented v4 surface was
+  daemon-only): `INSIGHT_UID` command constant, a typed `DaemonEvent.Uid`
+  parse branch, a `uidInsight` StateFlow and a Diagnostics card
+  (per-UID residency rows with package names for shared UIDs).
+- **`check.sh` gained `:app:lintDebug`** (AGP built-in lint; errors fail,
+  warnings are informational — currently 0 errors).
+- `zip` bumped 0.6 → 2.6 (privacy repack only; `FileOptions<'_, ()>`).
+
 ## 0.17.0 — 2026-12-06 (adaptive QoS release, PSI, per-UID insight, trace)
 
 ### Adaptive stale QoS release

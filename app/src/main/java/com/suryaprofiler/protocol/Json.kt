@@ -18,3 +18,6 @@ internal fun JSONObject.longOrNull(key: String): Long? =
 
 internal fun JSONObject.boolOrNull(key: String): Boolean? =
     if (has(key) && !isNull(key)) optBoolean(key) else null
+
+internal fun JSONObject.intList(key: String): List<Int> =
+    optJSONArray(key)?.let { arr -> List(arr.length()) { arr.optInt(it) } } ?: emptyList()

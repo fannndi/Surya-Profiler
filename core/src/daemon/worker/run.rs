@@ -45,7 +45,11 @@ pub fn run_with_shutdown(
                             // the batch must not be swallowed by a plain
                             // one (startup screen-on + unlock race). An
                             // explicit user tap is sticky against foreground
-                            // events until it has been applied.
+                            // events until it has been applied. A dropped
+                            // non-sticky job is not lost: its foreground is
+                            // still `last_fg`, so the 15 s periodic tick
+                            // (or the next real event) re-decides and
+                            // corrects the profile.
                             if job.sticky && !next.sticky {
                                 continue;
                             }

@@ -39,16 +39,20 @@ class ServiceTile : TileService() {
                     .setAction(DynamicProfileService.ACTION_STOP),
             )
         } else {
-            val config = DynamicProfileConfig.get(this)
-            config.enabled = true
-            if (!config.enabled) {
-                android.util.Log.w("SuryaProfiler", "tile start: enabled=true not persisted")
-                return
-            }
-            if (!DynamicProfileService.start(this)) {
-                config.enabled = false
-                android.util.Log.w("SuryaProfiler", "tile start rejected")
-            }
+            // Config IO + FGS start off the main thread; the tile refresh
+            // runs afterwards and also updates via ServiceTile.refresh.
+            Thread {
+                val config = DynamicProfileConfig.get(this)
+                config.enabled = true
+                if (!config.enabled) {
+                    android.util.Log.w("SuryaProfiler", "tile start: enabled=true not persisted")
+                    return@Thread
+                }
+                if (!DynamicProfileService.start(this)) {
+                    config.enabled = false
+                    android.util.Log.w("SuryaProfiler", "tile start rejected")
+                }
+            }.start()
         }
         refreshTile()
     }

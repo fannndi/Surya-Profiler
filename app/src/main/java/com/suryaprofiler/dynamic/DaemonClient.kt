@@ -172,8 +172,7 @@ object DaemonLink {
     /** Hint: config.json changed on disk — reload + re-evaluate now. */
     fun configChanged() {
         send(DaemonCommands.configChanged())
-    }
-}
+    }}
 
 /** Absolute path of the app-owned config.json. */
 fun daemonConfigPath(context: android.content.Context): String =

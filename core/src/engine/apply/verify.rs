@@ -17,6 +17,20 @@ pub(super) fn mismatch_is_transient(kind: catalog::Kind) -> bool {
     )
 }
 
+/// Extracts the live value out of a read-back mismatch error, if it parses
+/// numerically. Lives next to the `verified_readback` format so the prose
+/// and its parser cannot drift: the pass-2 floor-race retry depends on the
+/// got value (`"wrote {resolved} got {live}"` — `<unreadable>` never parses).
+pub(super) fn readback_got(error: &str) -> Option<i64> {
+    error
+        .split("got ")
+        .nth(1)?
+        .split_whitespace()
+        .next()?
+        .parse()
+        .ok()
+}
+
 pub(super) fn verified_readback(key: &str, path: &str, resolved: &str) -> (bool, Option<String>) {
     let kind = catalog::find(key).map(|e| e.kind);
     let check = |back: Option<&str>| match (kind, back) {

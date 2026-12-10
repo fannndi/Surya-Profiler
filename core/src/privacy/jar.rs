@@ -97,7 +97,7 @@ pub fn patch_jar(
         if name == dex_entry {
             data = patched_dex.clone();
         }
-        let options = FileOptions::default()
+        let options: FileOptions<'_, ()> = FileOptions::default()
             .compression_method(compression)
             .unix_permissions(mode);
         writer

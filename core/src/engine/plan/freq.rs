@@ -14,8 +14,6 @@ pub fn write_rank(key: &str) -> u8 {
         20
     } else if key.starts_with("kernel.") {
         30
-    } else if key.starts_with("workqueue.") {
-        40
     } else if key == "io.scheduler" {
         // Switching the elevator materializes queue/iosched/*; the owner
         // must be written before its dependent tunables.
@@ -75,8 +73,16 @@ pub(super) fn freq_shift_is_ours(
             // With a last write: a cap above it was raised by MIUI/the floor
             // (or a previous profile's looser cap); restore to the profile
             // value. A cap below it is thermal/QoS and still wins.
-            prev.is_some_and(|p| cur >= p)
-                || (prev.is_none() && live_min.is_some_and(|m| cur == m.trim()))
+            // Compare numerically: kHz strings of different digit counts
+            // order lexicographically wrong ("979200" >= "1708800"), which
+            // would make a sub-1 MHz thermal cap look like ours to restore.
+            // A non-numeric live value is never classified as ours.
+            prev.is_some_and(|p| {
+                matches!(
+                    (cur.parse::<u64>(), p.parse::<u64>()),
+                    (Ok(cur_khz), Ok(prev_khz)) if cur_khz >= prev_khz
+                )
+            }) || (prev.is_none() && live_min.is_some_and(|m| cur == m.trim()))
         }
         Kind::FreqMin => {
             // A higher live floor is MIUI QoS. Stage the requested policy

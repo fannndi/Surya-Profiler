@@ -131,21 +131,23 @@ pub(crate) fn release(st: &mut AnimationState) -> Result<bool, String> {
     if !st.active() {
         return Ok(false);
     }
-    if st.verified {
-        if let Some(desired) = st.applied.as_deref().and_then(preset_value) {
-            for key in KEYS {
-                match settings::read_strict("global", key) {
-                    Ok(Some(live)) if live == desired => {}
-                    Ok(_) => {
-                        warn("animation scale changed by the user; leaving it".into());
-                        st.saved.clear();
-                        st.applied = None;
-                        st.verified = false;
-                        return Ok(true);
-                    }
-                    Err(e) => {
-                        return Err(format!("animation verify {key}: {e}"));
-                    }
+    // Live-first even after a failed verify/restore or a daemon restart
+    // (`verified` is skip-serialized, so a recovered hold is never
+    // "verified"): a user change made while the hold was engaged must win
+    // over the stale capture.
+    if let Some(desired) = st.applied.as_deref().and_then(preset_value) {
+        for key in KEYS {
+            match settings::read_strict("global", key) {
+                Ok(Some(live)) if live == desired => {}
+                Ok(_) => {
+                    warn("animation scale changed by the user; leaving it".into());
+                    st.saved.clear();
+                    st.applied = None;
+                    st.verified = false;
+                    return Ok(true);
+                }
+                Err(e) => {
+                    return Err(format!("animation verify {key}: {e}"));
                 }
             }
         }

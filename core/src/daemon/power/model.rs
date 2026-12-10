@@ -182,13 +182,11 @@ pub struct PowerSnapshot {
 #[derive(Debug, Clone)]
 pub struct PowerTick {
     pub reading: PowerReading,
-    /// Nominal cadence that produced this tick (retained for diagnostics).
-    #[allow(dead_code)]
-    pub interval_ms: u64,
     /// Wall-clock capture time used as the sample timestamp.
     pub captured_at_ms: u64,
     /// Actual time since the previous capture. The first tick measures from
-    /// sampler startup (rounded up to 1 ms so the reading is not discarded).
+    /// sampler startup and is 0 by design: history keeps it for extrema
+    /// without fabricating a full bucket's worth of energy.
     pub elapsed_ms: u64,
 }
 

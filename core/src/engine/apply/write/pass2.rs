@@ -89,9 +89,7 @@ pub fn apply_with_pass2(
         let got = r
             .error
             .as_deref()
-            .and_then(|e| e.split("got ").nth(1))
-            .and_then(|s| s.split_whitespace().next())
-            .and_then(|s| s.parse::<i64>().ok());
+            .and_then(crate::engine::apply::verify::readback_got);
         matches!((want, got), (Some(w), Some(g)) if g > w)
     });
     let floor_locked = plan_floor_locked || readback_floor_race;

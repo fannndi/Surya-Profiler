@@ -47,6 +47,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
     val topDrain by DynamicProfileState.topDrain.collectAsStateWithLifecycle()
     val cpuNow by DynamicProfileState.cpuNow.collectAsStateWithLifecycle()
     val cpufreq by DynamicProfileState.cpufreq.collectAsStateWithLifecycle()
+    val uidInsight by DynamicProfileState.uidInsight.collectAsStateWithLifecycle()
     val batteryHealth by DynamicProfileState.batteryHealth.collectAsStateWithLifecycle()
     val alerts by DynamicProfileState.alerts.collectAsStateWithLifecycle()
 
@@ -60,6 +61,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_TOPDRAIN))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUNOW))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUFREQ))
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_UID))
             DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
         }
     }
@@ -151,6 +153,9 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
                     onCpufreq = {
                         DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_CPUFREQ))
                     },
+                    onUid = {
+                        DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_UID))
+                    },
                     onBattery = {
                         DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
                     },
@@ -160,6 +165,7 @@ fun DiagnosticsScreen(onBack: () -> Unit) {
             item(key = "topdrain") { TopDrainCard(topDrain) }
             item(key = "cpunow") { CpuNowCard(cpuNow) }
             item(key = "cpufreq") { CpufreqCard(cpufreq) }
+            item(key = "uid") { UidInsightCard(uidInsight) }
             item(key = "battery") { BatteryHealthCard(batteryHealth) }
             item(key = "alerts") { AlertsCard(alerts) }
             item(key = "heal") { HealCard(heals) }

@@ -7,7 +7,6 @@ impl Bridge {
     pub(crate) fn begin_restore(&self) {
         self.blocked.store(true, Ordering::Release);
     }
-
     /// True when `holds.json` or any side hold has active state.
     pub(crate) fn has_holds(&self) -> bool {
         let st = self.lock();
@@ -64,6 +63,9 @@ impl Bridge {
                 return;
             }
             let thermal_changed = self.sync_thermal(&mut st, ctx);
+            // Fail closed on a corrupt side ledger: without the original the
+            // capture would adopt our own applied hold as the "original".
+            let side_corrupt = st.side_corrupt;
             // Split borrows so each surface can persist its capture before
             // its first device write (saver/input/thermal already do this).
             let State {
@@ -73,15 +75,28 @@ impl Bridge {
                 animation,
                 ..
             } = &mut *st;
-            let affinity_changed =
-                affinity::sync_with(affinity, ctx, |a| self.persist_affinity_state(a));
-            let downscale_changed =
-                downscale::sync_ctx_with(downscale, ctx, |d| self.persist_downscale_state(d));
-            let display_changed =
-                display::sync_ctx_with(display, ctx, |d| self.persist_display_state(d));
-            let animation_changed = animation::sync_with(animation, &ctx.animation_scale, |a| {
-                self.persist_animation_state(a)
-            });
+            let affinity_changed = if side_corrupt.affinity {
+                false
+            } else {
+                affinity::sync_with(affinity, ctx, |a| self.persist_affinity_state(a))
+            };
+            let downscale_changed = if side_corrupt.downscale {
+                false
+            } else {
+                downscale::sync_ctx_with(downscale, ctx, |d| self.persist_downscale_state(d))
+            };
+            let display_changed = if side_corrupt.display {
+                false
+            } else {
+                display::sync_ctx_with(display, ctx, |d| self.persist_display_state(d))
+            };
+            let animation_changed = if side_corrupt.animation {
+                false
+            } else {
+                animation::sync_with(animation, &ctx.animation_scale, |a| {
+                    self.persist_animation_state(a)
+                })
+            };
             (
                 thermal_changed,
                 affinity_changed,
@@ -91,9 +106,22 @@ impl Bridge {
             )
         };
         {
-            let mut st = self.lock();
-            if !self.blocked.load(Ordering::Acquire) && ctx.enabled {
-                let _ = wifi::sync(&mut st.wifi, ctx);
+            let action = {
+                let mut st = self.lock();
+                if !self.blocked.load(Ordering::Acquire) && ctx.enabled {
+                    wifi::plan(&mut st.wifi, ctx)
+                } else {
+                    wifi::WifiAction::None
+                }
+            };
+            if !matches!(action, wifi::WifiAction::None) {
+                // Heavy IO (up to ~11 s) without the state mutex; the gate
+                // is re-checked before the outcome lands.
+                let outcome = wifi::execute(&action);
+                let mut st = self.lock();
+                if !self.blocked.load(Ordering::Acquire) && ctx.enabled {
+                    wifi::apply(&mut st.wifi, &action, outcome);
+                }
             }
         }
         if thermal_changed {
@@ -116,156 +144,6 @@ impl Bridge {
             let st = self.lock();
             let _ = self.persist_animation(&st);
         }
-    }
-
-    /// Writes the user's captured values back (service-off restore / exit).
-    ///
-    /// Returns a per-surface report: Service OFF is only allowed when every
-    /// surface succeeded. The gate is closed while holding the state lock, so
-    /// no sync can slip between the release and the blocked flag.
-    pub(crate) fn release_all(&self) -> ReleaseReport {
-        let mut report = ReleaseReport::default();
-        let mut changed = false;
-        let mut affinity_changed = false;
-        let mut downscale_changed = false;
-        let mut display_changed = false;
-        let mut animation_changed = false;
-        {
-            let mut st = self.lock();
-            self.blocked.store(true, Ordering::Release);
-
-            if st.holds.saver_held {
-                let saved = st.holds.saver_saved;
-                let value = if saved { "1" } else { "0" };
-                match settings::put_verified("global", settings::SAVER_KEY, value) {
-                    Ok(()) => {
-                        self.log_event("MIUI saver restored".into());
-                        self.set_live_saver(saved);
-                        st.holds.saver_held = false;
-                        changed = true;
-                    }
-                    Err(e) => {
-                        report.saver_ok = false;
-                        self.log_event(format!("MIUI saver restore failed: {e}"));
-                    }
-                }
-            }
-
-            if st.holds.input_suspend_held {
-                let value = st
-                    .holds
-                    .input_suspend_saved
-                    .clone()
-                    .unwrap_or_else(|| "0".into());
-                match super::input_suspend::write_verified(&value) {
-                    Ok(()) => {
-                        self.log_event(format!("R&D input suspend OFF (node {value})"));
-                        st.holds.input_suspend_held = false;
-                        st.holds.input_suspend_saved = None;
-                        changed = true;
-                    }
-                    Err(e) => {
-                        report.input_suspend_ok = false;
-                        self.log_event(format!("R&D input suspend release failed: {e}"));
-                    }
-                }
-            }
-
-            if st.holds.dev_options_held {
-                let saved = st.holds.dev_options_saved.clone();
-                let pairs = [
-                    (settings::DEV_SETTINGS_KEY, saved.development_settings),
-                    (settings::ADB_KEY, saved.adb),
-                    (settings::ADB_WIFI_KEY, saved.adb_wifi),
-                ];
-                let mut ok = true;
-                for (key, value) in pairs {
-                    let v = value.as_deref().unwrap_or("0");
-                    if let Err(e) = settings::put_verified("global", key, v) {
-                        ok = false;
-                        self.log_event(format!("developer-options restore {key}={v} failed: {e}"));
-                    }
-                }
-                if ok {
-                    self.log_event("developer options restored".into());
-                    st.holds.dev_options_held = false;
-                    st.holds.dev_options_saved = Default::default();
-                    changed = true;
-                } else {
-                    report.dev_options_ok = false;
-                }
-            }
-
-            let thermal_needed = st.holds.thermal_held
-                || thermal::marker_exists()
-                || thermal::map_contains_owned()
-                || thermal::read_i32(&thermal::sconfig_path())
-                    .is_some_and(thermal::is_custom_index);
-            let thermal_released = self.release_thermal_locked(&mut st);
-            report.thermal_ok = !thermal_needed || thermal_released;
-            if thermal_released {
-                changed = true;
-            }
-
-            match affinity::release(&mut st.affinity) {
-                Ok(released) => affinity_changed = released,
-                Err(e) => {
-                    report.affinity_ok = false;
-                    self.log_event(format!("thread placement release failed: {e}"));
-                }
-            }
-
-            match downscale::release(&mut st.downscale) {
-                Ok(released) => downscale_changed = released,
-                Err(e) => {
-                    report.downscale_ok = false;
-                    self.log_event(format!("render-scale release failed: {e}"));
-                }
-            }
-
-            match display::release(&mut st.display) {
-                Ok(released) => display_changed = released,
-                Err(e) => {
-                    report.display_ok = false;
-                    self.log_event(format!("display-scale release failed: {e}"));
-                }
-            }
-
-            match animation::release(&mut st.animation) {
-                Ok(released) => animation_changed = released,
-                Err(e) => {
-                    report.animation_ok = false;
-                    self.log_event(format!("animation-scale release failed: {e}"));
-                }
-            }
-        }
-        if changed {
-            self.refresh_attribution();
-            let st = self.lock();
-            let _ = self.persist(&st);
-        }
-        if affinity_changed {
-            let st = self.lock();
-            let _ = self.persist_affinity(&st);
-        }
-        if downscale_changed {
-            let st = self.lock();
-            let _ = self.persist_downscale(&st);
-        }
-        if display_changed {
-            let st = self.lock();
-            let _ = self.persist_display(&st);
-        }
-        if animation_changed {
-            let st = self.lock();
-            let _ = self.persist_animation(&st);
-        }
-        if report.ok() {
-            self.log_event("all holds released".into());
-        } else {
-            self.log_event(format!("release incomplete: {:?}", report.failures()));
-        }
-        report
     }
 
     /// Re-enable syncs after a failed restore (the service stays alive).

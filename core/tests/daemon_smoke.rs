@@ -486,6 +486,65 @@ fn restore_skips_unknown_stock_keys_instead_of_failing() {
 }
 
 #[test]
+fn restore_skips_a_node_the_new_kernel_removed() {
+    // A stock baseline outlives kernels: a custom kernel may drop a node
+    // (e.g. the legacy sched tuning knobs). The restore must skip it as
+    // locked — the same classification the plan uses — instead of failing
+    // the whole restore and wedging the service ON forever.
+    let dir = tmp("restore-kernel-drop");
+    let cfg_path = dir.join("config.json");
+    std::fs::write(&cfg_path, r#"{"schema":2,"enabled":true}"#).unwrap();
+    // A state that says a profile is active (the baseline is mandatory).
+    std::fs::write(
+        dir.join("state.json"),
+        serde_json::to_string(&json!({
+            "active": "balance",
+            "updated": 1,
+            "last_mode": "apply",
+            "written": {}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    // stock.json: one node that exists in the fake tree, one that does not.
+    let root = dir.join("fake-root");
+    let alive = root.join("proc/sys/kernel");
+    std::fs::create_dir_all(&alive).unwrap();
+    std::fs::write(alive.join("sched_downmigrate"), "65\n").unwrap();
+    std::fs::write(
+        dir.join("stock.json"),
+        serde_json::to_string(&json!({
+            "created": 1,
+            "device": "surya",
+            "values": {
+                "kernel.sched_downmigrate": {
+                    "path": "/proc/sys/kernel/sched_downmigrate",
+                    "value": "65"
+                },
+                "kernel.sched_latency_ns": {
+                    "path": "/proc/sys/kernel/sched_latency_ns",
+                    "value": "10000000"
+                }
+            }
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let mut d = Daemon::spawn(&dir, &cfg_path);
+    d.send(json!({"cmd":"hello"}));
+    d.wait_for(|v| v["event"] == "hello", Duration::from_secs(5));
+    d.send(json!({"cmd":"restore"}));
+    let restored = d.wait_for(|v| v["event"] == "restored", Duration::from_secs(10));
+    assert_eq!(
+        restored["ok"], true,
+        "a removed node must be skipped as locked, not block restore: {restored:?}"
+    );
+    d.send(json!({"cmd":"shutdown"}));
+    d.wait_for(|v| v["event"] == "bye", Duration::from_secs(5));
+}
+
+#[test]
 fn restore_fails_closed_on_corrupt_stock() {
     let dir = tmp("restore-corrupt");
     let cfg_path = dir.join("config.json");

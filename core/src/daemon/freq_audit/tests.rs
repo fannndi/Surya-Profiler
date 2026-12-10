@@ -10,10 +10,7 @@ fn harness(grace_ms: u64) -> (FloorAudit, Instant) {
 }
 
 fn allowed(high: bool) -> Observe {
-    Observe {
-        high,
-        allowed: true,
-    }
+    Observe { high }
 }
 
 #[test]
@@ -56,24 +53,10 @@ fn low_after_a_reassert_reports_restored_and_resets() {
     );
 }
 
-#[test]
-fn disallowed_observation_never_acts_and_resets() {
-    let (mut a, t0) = harness(5);
-    a.observe(allowed(true), t0);
-    sleep(Duration::from_millis(8));
-    // a mapped app took the foreground: the audit must stand down
-    assert_eq!(
-        a.observe(
-            Observe {
-                high: true,
-                allowed: false
-            },
-            Instant::now()
-        ),
-        FloorAction::None
-    );
-    assert_eq!(a.attempts(), 0);
-}
+// The disallowed-observation test was removed with the `allowed` field:
+// the runtime glue (freq_audit_tick) owns the stand-down policy now (perf
+// mode yield, enabled/restoring gates) and no production caller could
+// produce `allowed: false`.
 
 #[test]
 fn repeated_high_backs_off_instead_of_looping() {

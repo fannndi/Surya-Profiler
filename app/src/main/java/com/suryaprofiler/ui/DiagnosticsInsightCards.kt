@@ -18,6 +18,7 @@ import com.suryaprofiler.protocol.CpufreqSnapshot
 import com.suryaprofiler.protocol.CpuNowSnapshot
 import com.suryaprofiler.protocol.PolicyResidency
 import com.suryaprofiler.protocol.TopDrainSnapshot
+import com.suryaprofiler.protocol.UidSnapshot
 import com.suryaprofiler.protocol.WakeupsSnapshot
 import java.util.Locale
 
@@ -29,6 +30,7 @@ internal fun InsightActionsCard(
     onTopDrain: () -> Unit,
     onCpuNow: () -> Unit,
     onCpufreq: () -> Unit,
+    onUid: () -> Unit,
     onBattery: () -> Unit,
 ) {
     SectionCard("Insight (read-only)") {
@@ -51,6 +53,7 @@ internal fun InsightActionsCard(
         ) {
             TextButton(onClick = onCpuNow) { Text("CPU") }
             TextButton(onClick = onCpufreq) { Text("Freq") }
+            TextButton(onClick = onUid) { Text("UID") }
             TextButton(onClick = onBattery) { Text("Battery") }
         }
     }
@@ -193,6 +196,45 @@ private fun PolicyRows(label: String, p: PolicyResidency?) {
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
             )
+        }
+    }
+}
+
+@Composable
+internal fun UidInsightCard(snapshot: UidSnapshot?) {
+    SectionCard("Per-UID frequency residency") {
+        if (snapshot == null) {
+            Text("Tap UID to read /proc/uid_time_in_state.", style = MaterialTheme.typography.bodySmall)
+            return@SectionCard
+        }
+        Text(
+            "${snapshot.source} · time since boot; shared UIDs carry one of " +
+                "their package names",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (snapshot.rows.isEmpty()) {
+            Text("No residency rows on this kernel.", style = MaterialTheme.typography.bodySmall)
+        }
+        snapshot.rows.take(12).forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(top = 3.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        row.pkg ?: "uid ${row.uid}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "uid ${row.uid}" + " · ${fmtKhz(row.topKhz)} top",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    "${fmtNum(row.topPct)}% · ${row.bigTicks / 1000}k ticks big",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
         }
     }
 }

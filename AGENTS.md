@@ -7,7 +7,8 @@ Read the R&D evidence before changing the engine/catalog (consolidated
 2026-11-24 — the old `research/` tree now lives under `docs/`):
 
 - `docs/EVIDENCE-DEVICE.md` — device facts, MIUI deltas, runtime behavior,
-  scheduler R&D, log signals, the full 95-entry catalog probe
+  scheduler R&D, log signals, the full 95-entry catalog probe (92 catalog
+  entries in the current build)
 - `docs/EVIDENCE-THERMAL.md` — thermal evidence, catalog status, profile
   design, the reference value matrix and the perf-HAL resource overlap
 - `docs/ROM-HARMONY.md` — who owns every node (writer chains, shared
@@ -267,7 +268,7 @@ the catalog guard.
 | `config/` | AppConfig + pure ConfigCodec |
 | `dynamic/DynamicProfileService.kt` | FGS lifecycle + Android signals + restore-on-stop |
 | `dynamic/DaemonClient.kt` | daemon spawn, JSON-lines, stderr relay |
-| `dynamic/DynamicProfileConfig.kt` | atomic schema-2 `config.json` writer |
+| `dynamic/DynamicProfileConfig.kt` | atomic schema-3 `config.json` writer |
 | `dynamic/DynamicProfileState.kt` | StateFlows mirrored from events |
 | `dynamic/DaemonNotifications.kt` | channel + notification builder |
 | `dynamic/AutomationReceiver.kt` | `SET_PROFILE` only |
@@ -353,6 +354,14 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_AM_BIN` | `/system/bin/am` (hibernate kill/stop) |
 | `SURYAPROFILER_SVC_BIN` / `SURYAPROFILER_CMD_BIN` | `/system/bin/svc` / `/system/bin/cmd` (Wi-Fi keep) |
 | `SURYAPROFILER_PACKAGES_LIST` | `/data/system/packages.list` (render-scale user-app uid guard) |
+| `SURYAPROFILER_DEBUG` | host-simulation master switch: `1` forces env overrides even under root (`probe::allow_env_overrides`) |
+| `SURYAPROFILER_STATE_DIR` | state-dir override for the engine apply module (`engine/apply/mod.rs`) |
+| `SURYAPROFILER_PROC_ROOT` | `/proc` for thread placement (`bridge/affinity/proc.rs`) |
+| `SURYAPROFILER_TASKSET_BIN` | `/system/bin/taskset` (thread placement) |
+| `SURYAPROFILER_WM_BIN` | `/system/bin/wm` (global display scale) |
+| `SURYAPROFILER_TRACEFS_ROOT` | `/sys/kernel/tracing` (on-demand `trace qos` capture) |
+| `SURYAPROFILER_NSENTER_BIN` / `SURYAPROFILER_SETPROP_BIN` | `/system/bin/nsenter` / `/system/bin/setprop` (privacy soft apply/unapply) |
+| `SURYAPROFILER_PRIVACY_JAR` | real framework jar for the privacy patcher tests (optional fixture) |
 
 ## Device E2E status
 
@@ -440,6 +449,28 @@ captured the root `perf@2.2-servic` HAL (8 events: 1804/2304 launch,
 high 4286 ms / low 3436 ms / 8 transitions. A physical-tap test is still
 pending because `adb input` does not increment the hardware `NVT-ts` IRQ;
 the unit tests cover the quiet-window logic. Service left ON; no reboot.
+
+Audit hardening (2026-12-09/10, same device): a full-repo audit's P0/P1
+fixes were verified through the real daemon on the user's **rebuilt
+custom kernel** (4.14.206 rebuilt 2026-12-08, rebooted before the run).
+Balance → `sconfig=60` with `[BAL-SS-CPU6]`, floors 576/652, caps
+1708800/1939200; sleep → `63`/`powersave`/`[SLP-SS-CPU6]`, wake re-applied
+`60` in ≤3 s; camera yield to `12` (MIUI wrote it, preserved); Game
+(Seven Knights) → `61` + `[GAME-SS-CPU6]`, game caps 1804800/2304000
+applied and kept on a forced re-plan (the launch-boost QoS masks the cap
+until then — pre-existing design, unchanged); the numeric cap-ownership
+rule kept a sub-1 MHz external cap winning. Service OFF through the UI
+confirm dialog → `restore: ok=true wrote=13 verified=13 failed=0`,
+`sconfig=0`, every hold false, thermal config dir empty, no reboot.
+Kernel compatibility: the rebuilt kernel dropped the legacy
+`kernel.sched_*` knobs, so the first restore failed 5/18 and fail-closed
+kept the service ON (rule 9 working); restore now classifies a missing
+node as `locked` (the plan's rule) and `doctor` gained the
+`kernel_compat` check (5 missing, core surface intact → pass). Service
+OFF completed after the fix. Corrupt `state.json` + service OFF +
+daemon restart → "state.json is corrupt; scheduling restore" + stock
+restore scheduled and the state file rewritten (`active=null`); the
+device was left OFF + stock.
 
 ## Known open items
 

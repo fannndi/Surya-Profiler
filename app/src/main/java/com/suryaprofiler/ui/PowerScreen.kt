@@ -59,17 +59,28 @@ fun PowerScreen(onBack: () -> Unit) {
     LaunchedEffect(running, daemonConnected, windowS) {
         if (running && daemonConnected) {
             DaemonLink.send(DaemonCommands.power(watch = true, windowS = windowS))
-            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
             watching = true
         } else {
             watching = false
+        }
+    }
+    // Battery health is a per-connection snapshot, not per window chip:
+    // every `windowS` tap re-ran `dumpsys battery`.
+    LaunchedEffect(running, daemonConnected) {
+        if (running && daemonConnected) {
+            DaemonLink.send(DaemonCommands.insight(DaemonCommands.INSIGHT_BATTERY))
         }
     }
     LaunchedEffect(running, daemonConnected) {
         if (!running || !daemonConnected) DynamicProfileState.resetPower()
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        if (DynamicProfileState.running.value && DynamicProfileState.daemonConnected.value) {
+        // The entry composition already sent the watch (watching=true);
+        // only a return from background (ON_STOP cleared it) re-sends.
+        if (DynamicProfileState.running.value &&
+            DynamicProfileState.daemonConnected.value &&
+            !watching
+        ) {
             DaemonLink.send(DaemonCommands.power(watch = true, windowS = windowS))
             watching = true
         }
@@ -96,15 +107,16 @@ fun PowerScreen(onBack: () -> Unit) {
     val points = remember(merged, windowS) {
         powerPoints(history, liveBuckets, windowS, System.currentTimeMillis())
     }
-    val session = remember(merged, live) {
+    // The sort runs on `merged` only; the live sample (every 3 s) just
+    // adjusts the `ongoing` flag on the already-computed session.
+    val baseSession = remember(merged) { latestChargeSession(merged) }
+    val session = baseSession?.let { s ->
         val current = live
-        latestChargeSession(merged)?.let { s ->
-            val liveStopped = current != null &&
-                (current.inputSuspend == true ||
-                    current.chargeEnabled == false ||
-                    powerDirection(current) == "usage")
-            if (s.ongoing && liveStopped) s.copy(ongoing = false) else s
-        }
+        val liveStopped = current != null &&
+            (current.inputSuspend == true ||
+                current.chargeEnabled == false ||
+                powerDirection(current) == "usage")
+        if (s.ongoing && liveStopped) s.copy(ongoing = false) else s
     }
     val drains = remember(merged) { screenOffDrains(merged) }
     val profiles = remember(merged) { profileStats(merged) }

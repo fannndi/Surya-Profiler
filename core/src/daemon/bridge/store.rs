@@ -19,12 +19,14 @@ impl Bridge {
         let loaded_holds = read_holds_file(&holds_path);
         let holds_load_error = loaded_holds.as_ref().err().cloned();
         let holds = loaded_holds.unwrap_or_default();
-        let affinity: affinity::AffinityState = load_side(&affinity_path, "affinity", &publisher);
-        let animation: animation::AnimationState =
+        let (affinity, affinity_corrupt): (affinity::AffinityState, bool) =
+            load_side(&affinity_path, "affinity", &publisher);
+        let (animation, animation_corrupt): (animation::AnimationState, bool) =
             load_side(&animation_path, "animation", &publisher);
-        let downscale: downscale::DownscaleState =
+        let (downscale, downscale_corrupt): (downscale::DownscaleState, bool) =
             load_side(&downscale_path, "downscale", &publisher);
-        let display: display::DisplayState = load_side(&display_path, "display", &publisher);
+        let (display, display_corrupt): (display::DisplayState, bool) =
+            load_side(&display_path, "display", &publisher);
         let live_thermal_takeover = thermal::marker_exists()
             || thermal::map_contains_owned()
             || thermal::read_i32(&thermal::sconfig_path()).is_some_and(thermal::is_custom_index);
@@ -43,12 +45,20 @@ impl Bridge {
                 "bridge: holds state is missing/corrupt while a thermal takeover is live; refusing new thermal writes until release",
             );
         }
-        if holds.saver_held
-            || holds.input_suspend_held
-            || holds.thermal_held
-            || holds.dev_options_held
-        {
+        if holds.any_held() {
             publisher.log("bridge: recovered holds from previous run");
+        }
+        let side_corrupt = SideCorrupt {
+            affinity: affinity_corrupt,
+            animation: animation_corrupt,
+            downscale: downscale_corrupt,
+            display: display_corrupt,
+        };
+        if side_corrupt.any() {
+            // Fail closed: a corrupt ledger lost the user's original — a
+            // capture would adopt our own hold as the "original".
+            publisher
+                .log("bridge: corrupt side ledger — its surface will not capture this session");
         }
         if affinity.active() {
             publisher.log(&format!(
@@ -91,6 +101,7 @@ impl Bridge {
                 wifi: Default::default(),
                 downscale,
                 display,
+                side_corrupt,
                 holds,
                 holds_recovery_blocked,
             }),
@@ -133,15 +144,8 @@ impl Bridge {
 
     /// Write-ahead variant used by the sync modules: persist the capture
     /// before any device write.
-    pub(crate) fn persist_affinity_state(
-        &self,
-        state: &affinity::AffinityState,
-    ) -> Result<(), String> {
-        let result = self.persist_json(&self.affinity_path, state);
-        if let Err(e) = &result {
-            self.log_event(format!("affinity state persistence failed: {e}"));
-        }
-        result
+    pub(crate) fn persist_affinity_state(&self, s: &affinity::AffinityState) -> Result<(), String> {
+        self.persist_side(&self.affinity_path, s, "affinity state")
     }
 
     /// Persists per-app render-scale holds (`downscale.json`).
@@ -151,13 +155,9 @@ impl Bridge {
 
     pub(crate) fn persist_downscale_state(
         &self,
-        state: &downscale::DownscaleState,
+        s: &downscale::DownscaleState,
     ) -> Result<(), String> {
-        let result = self.persist_json(&self.downscale_path, state);
-        if let Err(e) = &result {
-            self.log_event(format!("render-scale state persistence failed: {e}"));
-        }
-        result
+        self.persist_side(&self.downscale_path, s, "render-scale state")
     }
 
     /// Persists the animation-scale original/preset (`animation.json`).
@@ -167,13 +167,9 @@ impl Bridge {
 
     pub(crate) fn persist_animation_state(
         &self,
-        state: &animation::AnimationState,
+        s: &animation::AnimationState,
     ) -> Result<(), String> {
-        let result = self.persist_json(&self.animation_path, state);
-        if let Err(e) = &result {
-            self.log_event(format!("animation state persistence failed: {e}"));
-        }
-        result
+        self.persist_side(&self.animation_path, s, "animation state")
     }
 
     /// Persists the global display original/preset (`display.json`).
@@ -181,13 +177,19 @@ impl Bridge {
         self.persist_display_state(&st.display)
     }
 
-    pub(crate) fn persist_display_state(
+    pub(crate) fn persist_display_state(&self, s: &display::DisplayState) -> Result<(), String> {
+        self.persist_side(&self.display_path, s, "display state")
+    }
+
+    fn persist_side<S: serde::Serialize>(
         &self,
-        state: &display::DisplayState,
+        path: &Path,
+        state: &S,
+        label: &str,
     ) -> Result<(), String> {
-        let result = self.persist_json(&self.display_path, state);
+        let result = self.persist_json(path, state);
         if let Err(e) = &result {
-            self.log_event(format!("display state persistence failed: {e}"));
+            self.log_event(format!("{label} persistence failed: {e}"));
         }
         result
     }
@@ -197,30 +199,32 @@ impl Bridge {
     }
 }
 
-/// Side-hold state with visible recovery. A corrupt/missing ledger cannot
-/// reconstruct the user's original; log it instead of silently pretending
-/// the surface was never active (which would let the next sync recapture
-/// our own value as the "original").
-fn load_side<T>(path: &Path, label: &str, publisher: &Publisher) -> T
+/// Side-hold state with visible recovery: a corrupt/missing ledger cannot
+/// reconstruct the user's original, so the second return tells the caller
+/// to fail the surface closed (a capture would recapture our own value).
+fn load_side<T>(path: &Path, label: &str, publisher: &Publisher) -> (T, bool)
 where
     T: serde::de::DeserializeOwned + Default,
 {
     match fs::read_to_string(path) {
         Ok(text) => match serde_json::from_str::<T>(&text) {
-            Ok(value) => value,
+            Ok(value) => (value, false),
             Err(e) => {
                 publisher.log(&format!(
-                    "bridge: {label} state is corrupt ({e}); starting empty"
+                    "bridge: {label} state is corrupt ({e}); starting empty — the surface will \
+                     not capture this session (delete {} to clear)",
+                    path.display()
                 ));
-                T::default()
+                (T::default(), true)
             }
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => T::default(),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (T::default(), false),
         Err(e) => {
             publisher.log(&format!(
-                "bridge: {label} state read failed ({e}); starting empty"
+                "bridge: {label} state read failed ({e}); starting empty — the surface will \
+                 not capture this session"
             ));
-            T::default()
+            (T::default(), true)
         }
     }
 }

@@ -43,17 +43,10 @@ impl Store {
         self.dir.join("stock.json")
     }
 
-    /// Persistent union-stock map: one entry per catalog key the profiles
-    /// ever touch; never consumed. Seeded once (first apply after install)
-    /// and grown when a new profile version introduces a key. Reconcile
-    /// ("auto-revive") writes these values for keys the active profile does
-    /// not set; the CLI `restore` parks every key back to stock.
-    pub fn load_stock(&self) -> Option<Snapshot> {
-        read_json(&self.stock_path())
-    }
-
     /// Strict restore baseline load: a corrupt `stock.json` is an error, not
     /// an excuse to re-capture the (possibly tuned) live values.
+    /// Deliberately no lenient variant: rule 9 forbids a possibly-tuned
+    /// `T::default()`-style fallback from becoming a restore baseline.
     pub fn load_stock_strict(&self) -> Result<Option<Snapshot>, String> {
         read_json_strict(&self.stock_path())
     }
@@ -78,6 +71,10 @@ impl Store {
         write_json(&self.snapshot_path(), s)
     }
 
+    pub fn save_state(&self, s: &State) -> Result<(), String> {
+        write_json(&self.state_path(), s)
+    }
+
     pub fn load_state(&self) -> State {
         read_json(&self.state_path()).unwrap_or_default()
     }
@@ -87,10 +84,6 @@ impl Store {
     /// Service-OFF restore.
     pub fn load_state_strict(&self) -> Result<Option<State>, String> {
         read_json_strict(&self.state_path())
-    }
-
-    pub fn save_state(&self, s: &State) -> Result<(), String> {
-        write_json(&self.state_path(), s)
     }
 
     /// Load user profiles from state dir, falling back to the embedded set.

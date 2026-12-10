@@ -109,6 +109,18 @@ pub fn find(key: &str) -> Option<&'static Entry> {
         .copied()
 }
 
+/// Path-indexed catalog membership (O(1); `guard_path` runs on every plan
+/// key, write and restore value — a linear scan over ~95 entries was O(n²)
+/// on the apply path).
+fn find_by_path(path: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::OnceLock;
+    static PATHS: OnceLock<HashSet<&'static str>> = OnceLock::new();
+    PATHS
+        .get_or_init(|| catalog().iter().map(|e| e.path).collect())
+        .contains(path)
+}
+
 /// Returns `Err(reason)` when the path is framework-owned. Every write path
 /// passes through here — profiles cannot bypass the catalog.
 /// A prefix matches on a path boundary: exact, `/`, or a digit (so
@@ -118,7 +130,7 @@ pub fn guard_path(path: &str) -> Result<(), String> {
     // Membership is the primary gate: a root write may only target a node
     // that was audited and added to the catalog. Prefix rules are defence in
     // depth for catalog entries that would otherwise match a framework path.
-    if !catalog().iter().any(|e| e.path == path) {
+    if !find_by_path(&path) {
         return Err(format!(
             "FORBIDDEN: {path} is not a cataloged writable node"
         ));

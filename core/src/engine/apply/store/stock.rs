@@ -57,7 +57,7 @@ pub fn ensure_stock(
     // scaling_min_freq is stored at real stock, not at 1.6/1.8 GHz.
     let fresh = stock.is_none() && legacy.is_none();
     if fresh && keys.iter().any(|k| k.ends_with(".scaling_min_freq")) {
-        wait_for_floor_quiescence();
+        wait_for_floor_quiescence()?;
     }
     let mut snap = stock.unwrap_or_else(|| Snapshot {
         created,
@@ -126,18 +126,49 @@ pub(super) fn boost_floor_active(text: &str) -> bool {
 
 /// Bounded wait for the first stock capture. Never writes the node; if it is
 /// missing/unreadable there is nothing to wait for.
-fn wait_for_floor_quiescence() {
-    const WAIT_MS: u64 = 5_000;
-    const STEP_MS: u64 = 250;
+///
+/// MIUI's app-launch boost holds the floor for ~40 s (AGENTS rule 1), so the
+/// old 5 s budget could expire mid-boost and store 1.6/1.8 GHz as stock —
+/// permanently corrupting the Service OFF restore (rule 9). The budget is
+/// therefore one launch boost long, and a still-boosted floor fails the
+/// capture closed: the first apply retries on a later sync instead of
+/// recording a boosted floor as the user's stock.
+fn wait_for_floor_quiescence() -> Result<(), String> {
+    const FAST_MS: u64 = 5_000; // wake boost (3–10 s)
+    const FAST_STEP_MS: u64 = 250;
+    const TOTAL_MS: u64 = 45_000; // launch boost (~40 s)
+    const STEP_MS: u64 = 1_000;
     let mut waited = 0;
-    while waited < WAIT_MS {
+    while waited < FAST_MS {
         let Some(text) = probe::read(MSM_CPU_MIN) else {
-            return;
+            return Ok(());
         };
         if !boost_floor_active(&text) {
-            return;
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(FAST_STEP_MS));
+        waited += FAST_STEP_MS;
+    }
+    while waited < TOTAL_MS {
+        let Some(text) = probe::read(MSM_CPU_MIN) else {
+            return Ok(());
+        };
+        if !boost_floor_active(&text) {
+            return Ok(());
         }
         std::thread::sleep(std::time::Duration::from_millis(STEP_MS));
         waited += STEP_MS;
+        if waited % 10_000 == 0 {
+            crate::logging::write(
+                crate::logging::Level::Info,
+                "apply",
+                &format!("stock capture: MIUI floor still boosted after {waited} ms; waiting"),
+            );
+        }
     }
+    Err(
+        "stock capture: MIUI floor still boosted after 45 s; deferring the first apply \
+         (a captured boost floor would corrupt the stock restore)"
+            .into(),
+    )
 }

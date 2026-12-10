@@ -61,6 +61,13 @@ class DynamicProfileService : Service() {
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    /**
+     * Serial queue for daemon sends. The receiver's screen/user_present
+     * writes block on the daemon's stdin pipe; on the main thread a full
+     * pipe (daemon busy in its exit restore) would ANR the app. One thread,
+     * in arrival order: screen off -> on -> user_present must stay ordered.
+     */
+    private val sendQueue = Dispatchers.Default.limitedParallelism(1)
     private val router by lazy { DaemonEventRouter(this) { p, r -> updateServiceNotification(p, r) } }
     internal lateinit var config: DynamicProfileConfig
     internal lateinit var reader: DeviceContextReader
@@ -82,14 +89,14 @@ class DynamicProfileService : Service() {
         override fun onReceive(context: Context, intent: Intent) {
             Log.d(TAG, "receiver: ${intent.action}")
             when (intent.action) {
-                Intent.ACTION_SCREEN_OFF -> sendScreen()
-                Intent.ACTION_SCREEN_ON -> sendScreen()
+                Intent.ACTION_SCREEN_OFF -> scope.launch(sendQueue) { sendScreen() }
+                Intent.ACTION_SCREEN_ON -> scope.launch(sendQueue) { sendScreen() }
                 Intent.ACTION_USER_PRESENT -> {
                     // keyguard dismissed: keep the reconcile dedupe in sync
                     // so the supervisor does not re-send screen and re-peek
                     lastScreen = true
                     lastLocked = false
-                    client?.send(DaemonCommands.userPresent())
+                    scope.launch(sendQueue) { client?.send(DaemonCommands.userPresent()) }
                 }
             }
         }
@@ -176,6 +183,7 @@ class DynamicProfileService : Service() {
         DynamicProfileState.setDaemonConnected(false)
         DynamicProfileState.reason.value = null
         DynamicProfileState.appliedProfile.value = null
+        DynamicProfileState.daemonError.value = null
         DynamicProfileState.diag.value = null // no stale telemetry after stop
         DynamicProfileState.env.value = null
         DynamicProfileState.resetPower()

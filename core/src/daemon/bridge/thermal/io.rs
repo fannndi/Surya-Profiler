@@ -55,18 +55,36 @@ pub(crate) fn write_atomic(path: &Path, body: &[u8]) -> Result<(), String> {
         return Ok(());
     }
     let tmp = path.with_extension("surya-tmp");
-    {
+    // fsync + tmp cleanup mirror `write_json_atomic`: a leftover
+    // `.surya-tmp` in /data/vendor/thermal/config is not an owned name, so
+    // it would trip the foreign-file scan after every failed install.
+    let result = (|| {
         let mut f = fs::File::create(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
         f.write_all(body)
             .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+        }
         f.flush().map_err(|e| format!("{}: {e}", tmp.display()))?;
+        f.sync_all()
+            .map_err(|e| format!("{}: fsync: {e}", tmp.display()))?;
+        fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
     }
+    result?;
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o644));
+        // Best-effort directory durability: the takeover reinstalls its
+        // configs on start, so a torn rename is repaired, not fatal.
+        if let Some(parent) = path.parent() {
+            let _ = fs::File::open(parent).and_then(|d| d.sync_all());
+        }
     }
-    fs::rename(&tmp, path).map_err(|e| format!("{}: {e}", path.display()))
+    Ok(())
 }
 
 /// Normalized comparison: mi_thermald's dump may differ only in trailing

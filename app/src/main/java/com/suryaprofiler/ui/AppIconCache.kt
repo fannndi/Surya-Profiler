@@ -16,6 +16,9 @@ internal object AppIconCache {
 
     fun get(pkg: String): ImageBitmap? = synchronized(cache) { cache.get(pkg) }
 
+    /** Cache-only lookup for composition; a miss loads off the main thread. */
+    fun cachedLabel(pkg: String): String? = synchronized(labels) { labels.get(pkg) }
+
     fun label(context: Context, pkg: String): String {
         synchronized(labels) { labels.get(pkg) }?.let { return it }
         val label = runCatching {

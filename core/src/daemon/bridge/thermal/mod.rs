@@ -126,9 +126,7 @@ mod sync;
 mod tests;
 
 pub(crate) use install::{install_all, remove_owned};
-pub(crate) use io::{
-    config_file_allowed, normalize, read_i32, verify_loaded, write_atomic, write_text,
-};
+pub(crate) use io::{normalize, read_i32, verify_loaded, write_atomic, write_text};
 pub(crate) use map::{build_map, map_contains_owned, parse_map};
 pub(crate) use paths::marker_exists;
 pub(crate) use paths::{

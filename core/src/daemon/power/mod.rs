@@ -94,7 +94,6 @@ pub fn spawn(tx: Sender<super::Msg>, screen: Arc<AtomicBool>) -> PowerSampler {
                 let captured_at_ms = now_ms();
                 let tick = PowerTick {
                     reading,
-                    interval_ms: interval,
                     captured_at_ms,
                     elapsed_ms: if last_capture_ms.is_none() || generation != last_generation {
                         0

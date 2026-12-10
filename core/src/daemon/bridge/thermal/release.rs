@@ -43,7 +43,16 @@ impl Bridge {
             }
             return false;
         };
-        if !st.holds.thermal_held && !marker_path().exists() && !is_custom_index(live) {
+        // An owned map must count as ours even when the marker file was
+        // deleted by a foreign tool: otherwise a live MIUI scenario keeps
+        // this gate closed and Service OFF can never finish (thermal_ok
+        // stays false forever). `cleanup_orphan` and `has_holds` both
+        // already count the owned map.
+        if !st.holds.thermal_held
+            && !marker_path().exists()
+            && !map_contains_owned()
+            && !is_custom_index(live)
+        {
             return false;
         }
         let owned_live = is_custom_index(live) || (marker_path().exists() && is_legacy_index(live));

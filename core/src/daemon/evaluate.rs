@@ -35,15 +35,25 @@ impl Runtime {
             return;
         }
         // A failed apply grows a short retry backoff. Explicit config/pack
-        // reloads and the watchdog/freq audit still bypass it.
-        if !matches!(trigger, "config" | "profiles" | "watchdog" | "freq_audit")
-            && self
-                .apply_backoff_until
-                .is_some_and(|until| Instant::now() < until)
+        // reloads, the watchdog/freq audit, and wake/unlock events bypass
+        // it: rule 5 needs an immediate screen-on/unlock re-evaluation (a
+        // dropped one can pin the sleep profile on an unlocked screen for
+        // the rest of the backoff). A wake costs one apply attempt — the
+        // backoff still keeps a broken pack from hot-looping.
+        if !matches!(
+            trigger,
+            "config" | "profiles" | "watchdog" | "freq_audit" | "screen" | "unlock"
+        ) && self
+            .apply_backoff_until
+            .is_some_and(|until| Instant::now() < until)
         {
             return;
         }
-        let cfg = self.config.get().clone();
+        // Borrow, don't clone: `DaemonConfig` carries three BTreeMaps and
+        // every evaluation (3 s supervisor, every event) cloned them. The
+        // borrow ends when `ArbiterInput` is built; no `&mut self` runs in
+        // between.
+        let cfg = self.config.get();
         if !cfg.enabled {
             // the app owns lifecycle: it stops the service (and thus us)
             return;

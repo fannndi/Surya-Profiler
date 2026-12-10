@@ -101,6 +101,16 @@ data class ApplyReport(
     val ok: Boolean,
     val snapshotCreated: Boolean,
     val active: String?,
+    /** Per-surface hold-release flags from a daemon Service-OFF restore
+     *  (default true = absent on the CLI report path). */
+    val saverOk: Boolean = true,
+    val inputSuspendOk: Boolean = true,
+    val thermalOk: Boolean = true,
+    val devOptionsOk: Boolean = true,
+    val affinityOk: Boolean = true,
+    val downscaleOk: Boolean = true,
+    val displayOk: Boolean = true,
+    val animationOk: Boolean = true,
 )
 
 data class Profile(

@@ -38,7 +38,16 @@ internal fun PowerAppRow(stat: AppPowerStat) {
             }
         }
     }
-    val label = AppIconCache.label(context, stat.pkg)
+    val label by produceState(
+        initialValue = AppIconCache.cachedLabel(stat.pkg),
+        stat.pkg,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                AppIconCache.label(context, stat.pkg)
+            }
+        }
+    }
     Row(
         Modifier
             .fillMaxWidth()
@@ -59,7 +68,7 @@ internal fun PowerAppRow(stat: AppPowerStat) {
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
+            Text(label ?: stat.pkg, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
             Text(
                 listOfNotNull(
                     "≈ ${formatPowerWithDirection(stat.avgMw)}",

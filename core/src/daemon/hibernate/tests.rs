@@ -27,12 +27,17 @@ fn pid(root: &Path, id: u32, cmdline: &str, adj: i32) {
 fn selects_only_background_processes_of_the_package() {
     let root = temp_dir("select");
     pid(&root, 1, "com.foo\u{0}", 900);
-    pid(&root, 2, "com.foo\u{0}", 100);
+    pid(&root, 2, "com.foo\u{0}", 100); // foreground main process
     pid(&root, 3, "com.bar\u{0}", 900);
     pid(&root, 4, "com.foo:remote\u{0}", 900);
-    let pids = background_pids(&root, "com.foo");
-    assert_eq!(pids, vec![1]);
+    assert!(has_background_process(&root, "com.foo"));
+    assert!(has_background_process(&root, "com.bar"));
+    // A package with only a foreground process has nothing to stop.
+    let fg_only = temp_dir("select-fg-only");
+    pid(&fg_only, 1, "com.foo\u{0}", 100);
+    assert!(!has_background_process(&fg_only, "com.foo"));
     let _ = fs::remove_dir_all(root);
+    let _ = fs::remove_dir_all(fg_only);
 }
 
 #[test]
@@ -51,13 +56,13 @@ fn missing_oom_adj_is_not_foreground() {
     let dir = root.join("7");
     fs::create_dir_all(&dir).unwrap();
     fs::write(dir.join("cmdline"), "com.foo\u{0}").unwrap();
-    assert_eq!(background_pids(&root, "com.foo"), vec![7]);
+    assert!(has_background_process(&root, "com.foo"));
     let _ = fs::remove_dir_all(root);
 }
 
 #[test]
 fn empty_root_is_empty() {
     let root = temp_dir("empty");
-    assert!(background_pids(&root, "com.foo").is_empty());
+    assert!(!has_background_process(&root, "com.foo"));
     let _ = fs::remove_dir_all(root);
 }
