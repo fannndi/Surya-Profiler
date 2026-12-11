@@ -55,6 +55,8 @@ fun SettingsScreen(
     onQosRelease: (Boolean) -> Unit,
     qosReleaseAdaptive: Boolean,
     onQosReleaseAdaptive: (Boolean) -> Unit,
+    stuneBoost: Boolean,
+    onStuneBoost: (Boolean) -> Unit,
     threadAffinity: Boolean,
     onThreadAffinity: (Boolean) -> Unit,
     displayScale: String,
@@ -226,6 +228,7 @@ fun SettingsScreen(
                         onQosRelease,
                         onQosReleaseAdaptive,
                     )
+                    StuneBoostRow(stuneBoost, onStuneBoost)
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("Thread placement", style = MaterialTheme.typography.bodyMedium)

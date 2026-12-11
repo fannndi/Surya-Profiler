@@ -45,6 +45,7 @@ mod qos_release;
 mod runtime;
 mod settings;
 mod stats;
+mod stune_boost;
 #[cfg(test)]
 mod test_util;
 mod watcher;
@@ -191,6 +192,10 @@ struct Runtime {
     /// Opt-in stale MIUI `cpu_min_freq` release state (episode, backoff,
     /// rolling stats and the adaptive touch quiet window).
     qos_release: qos_release::QosRelease,
+    /// Opt-in interaction-scoped stune boost: guards shared to the worker.
+    stune_share: Arc<stune_boost::Share>,
+    /// The opt-in stune worker is spawned once, lazily.
+    stune_spawned: bool,
     /// Temperature / screen-off drain threshold state.
     alerts: alerts::AlertState,
     /// True from the service-off restore until exit/failed restore. Blocks

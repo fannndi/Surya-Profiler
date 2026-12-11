@@ -92,6 +92,14 @@ pub struct DaemonConfig {
     /// grace. Default off; the safe mode stays the safe default.
     #[serde(default)]
     pub qos_release_adaptive: bool,
+    /// Experimental opt-in (default off): raise `/dev/stune/top-app/
+    /// schedtune.boost` while the touchscreen is active in idle/browse use
+    /// so frequency and placement follow the UI load instead of a floor.
+    /// Released to the pack value (0) 3 s after the last touch; the guard
+    /// set mirrors the QoS release (no game/sleep, no video/camera/phone/
+    /// split, no thermal yield, no MIUI-boost overlap).
+    #[serde(default)]
+    pub stune_boost: bool,
     /// Opt-in thread placement for apps mapped to Game (default off).
     /// Pins Unity/Unreal main+render threads to the gold cores and restores
     /// the captured affinity on release.
@@ -168,6 +176,7 @@ impl Default for DaemonConfig {
             freq_floor_audit: true,
             qos_release: false,
             qos_release_adaptive: false,
+            stune_boost: false,
             thread_affinity: false,
             app_downscale: BTreeMap::new(),
             display_scale: default_display_scale(),

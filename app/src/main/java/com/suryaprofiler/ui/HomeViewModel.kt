@@ -14,6 +14,9 @@ import com.suryaprofiler.dynamic.DynamicProfileState
 import com.suryaprofiler.dynamic.animationScaleFlow
 import com.suryaprofiler.dynamic.drainAlertFlow
 import com.suryaprofiler.dynamic.drainAlertRateFlow
+import com.suryaprofiler.dynamic.qosReleaseFlow
+import com.suryaprofiler.dynamic.qosReleaseAdaptiveFlow
+import com.suryaprofiler.dynamic.stuneBoostFlow
 import com.suryaprofiler.dynamic.hibernateAppsFlow
 import com.suryaprofiler.dynamic.hibernateMinFlow
 import com.suryaprofiler.dynamic.hibernateModeFlow
@@ -95,6 +98,11 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             config.qosReleaseAdaptiveFlow.collect { v ->
                 _state.update { it.copy(qosReleaseAdaptive = v) }
+            }
+        }
+        viewModelScope.launch {
+            config.stuneBoostFlow.collect { v ->
+                _state.update { it.copy(stuneBoost = v) }
             }
         }
         viewModelScope.launch {

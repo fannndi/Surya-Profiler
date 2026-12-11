@@ -85,6 +85,15 @@ daemon re-releases `cpu_min_freq=0` after the stale grace. The tracefs
 a tuning write. Evidence and driver source: `docs/EVIDENCE-DEVICE.md`
 (2026-12-05/06).
 
+**Second opt-in exception (0.18.0, experimental, default off):**
+`daemon/stune_boost.rs` may raise `/dev/stune/top-app/schedtune.boost`
+(shared surface above) to a small level while the touchscreen is active in
+idle/browse use, releasing the pack value 3 s after the last touch. A live
+nonzero boost is MIUI's own Dynamic Stune Boost — the worker stands down
+for that episode (abandon, no release write) instead of fighting the HAL.
+The node is a cataloged pack parameter, so profile applies, reconcile and
+Service OFF already recover a crash leftover.
+
 ## Boost hint inventory (sdmmagpie, `perfboostsconfig.xml`)
 
 Timeouts are the transient windows MIUI/QTI boosts run for — they explain

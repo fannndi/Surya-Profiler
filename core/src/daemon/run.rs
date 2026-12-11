@@ -107,6 +107,8 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
         apply_backoff_until: None,
         floor_audit: freq_audit::FloorAudit::new(),
         qos_release: qos_release::QosRelease::new(),
+        stune_share: Arc::new(stune_boost::Share::new()),
+        stune_spawned: false,
         alerts: alerts::AlertState::default(),
         restoring: false,
         restored_complete: false,

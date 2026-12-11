@@ -241,6 +241,7 @@ the catalog guard.
 | `src/daemon/freq_audit.rs` | freq floor audit sentinel (external floor drift detection; screen-on repair only after the MIUI QoS is released) |
 | `src/daemon/input.rs` | read-only `NVT-ts` touchscreen IRQ counter (adaptive QoS quiet window) |
 | `src/daemon/qos_release.rs` + `qos_release/` | opt-in stale `msm_performance.cpu_min_freq` release (safe 60 s or adaptive 3 s quiet + PSI; only `cpu_min_freq=0`; five-minute duty-cycle summary) |
+| `src/daemon/stune_boost.rs` + `stune_boost/` | opt-in interaction-scoped `schedtune.boost` (250 ms touch worker, 3 s quiet release, MIUI stand-down) |
 | `src/engine/trace/qos.rs` | on-demand tracefs `cpu_frequency_limits` capture + floor-writer attribution |
 | `src/privacy/` | FLAG_SECURE DEX patcher, jar repack, boot script, privacy status |
 | `src/daemon/bridge/` | saver, R&D input-suspend, thermal takeover + holds |
@@ -347,6 +348,8 @@ Architecture: `docs/ARCHITECTURE.md`; protocol: `docs/PROTOCOL.md`; thermal:
 | `SURYAPROFILER_QOS_RELEASE_GRACE_MS` | 60000 ms how long `msm_performance.cpu_min_freq` must stay high/unchanged before release |
 | `SURYAPROFILER_QOS_RELEASE_QUIET_MS` | 3000 ms touchscreen quiet window for the adaptive release |
 | `SURYAPROFILER_QOS_RELEASE_LAUNCH_MS` | 20000 ms launch-burst sampling window (1 s cadence while armed, both modes; 0 disables) |
+| `SURYAPROFILER_STUNE_BOOST_LEVEL` | 10 opt-in stune touch-boost level (1–100) |
+| `SURYAPROFILER_STUNE_POLL_MS` | 250 ms opt-in stune worker touch-signal poll cadence |
 | `SURYAPROFILER_POWER_SAMPLE_MS` | 3000 ms power sampler cadence while screen-on |
 | `SURYAPROFILER_POWER_SAMPLE_OFF_MS` | 30000 ms power sampler cadence while screen-off |
 | `SURYAPROFILER_POWER_BUCKET_MS` | 60000 ms power history bucket width |

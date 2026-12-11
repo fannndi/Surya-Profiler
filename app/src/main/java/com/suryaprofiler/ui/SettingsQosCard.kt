@@ -61,3 +61,25 @@ internal fun QosReleaseRow(
         }
     }
 }
+
+/** Experimental opt-in schedtune touch boost (idle/browse only). */
+@Composable
+internal fun StuneBoostRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Schedtune touch boost (experimental)",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "Raises /dev/stune/top-app/schedtune.boost while you touch the screen " +
+                    "in idle/browse use so frequency follows the UI load instead of a " +
+                    "floor; released 3 s after the last touch. Skipped for Game, video, " +
+                    "camera, phone, split and MIUI's own boosts. Default off.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}

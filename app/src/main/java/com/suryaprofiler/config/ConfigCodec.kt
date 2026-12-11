@@ -20,6 +20,8 @@ data class AppConfig(
     val qosRelease: Boolean = false,
     /** Adaptive release: 3 s touch quiet + low PSI instead of the 60 s grace. */
     val qosReleaseAdaptive: Boolean = false,
+    /** Experimental opt-in: schedtune touch boost in idle/browse use. */
+    val stuneBoost: Boolean = false,
     /** Opt-in thread placement for apps mapped to Game (default off). */
     val threadAffinity: Boolean = false,
     /** Per-app render scale (`cmd game downscale`); canonical ratio strings. */
@@ -94,6 +96,7 @@ object ConfigCodec {
             freqFloorAudit = json.optBoolean("freq_floor_audit", true),
             qosRelease = json.optBoolean("qos_release", false),
             qosReleaseAdaptive = json.optBoolean("qos_release_adaptive", false),
+            stuneBoost = json.optBoolean("stune_boost", false),
             threadAffinity = json.optBoolean("thread_affinity", false),
             appDownscale = json.optJSONObject("app_downscale")?.let { obj ->
                 buildMap {
@@ -153,6 +156,7 @@ object ConfigCodec {
         .put("freq_floor_audit", config.freqFloorAudit)
         .put("qos_release", config.qosRelease)
         .put("qos_release_adaptive", config.qosReleaseAdaptive)
+        .put("stune_boost", config.stuneBoost)
         .put("thread_affinity", config.threadAffinity)
         .put("app_downscale", JSONObject().also { out ->
             for ((pkg, ratio) in config.appDownscale) out.put(pkg, ratio)

@@ -10,6 +10,9 @@ import com.suryaprofiler.dynamic.DynamicProfileService
 import com.suryaprofiler.dynamic.ServiceOffCoordinator
 import com.suryaprofiler.dynamic.StockRestore
 import com.suryaprofiler.dynamic.DynamicProfileState
+import com.suryaprofiler.dynamic.qosRelease
+import com.suryaprofiler.dynamic.qosReleaseAdaptive
+import com.suryaprofiler.dynamic.stuneBoost
 import com.suryaprofiler.protocol.DaemonCommands
 import com.suryaprofiler.protocol.ProfileId
 import kotlinx.coroutines.Dispatchers
@@ -62,10 +65,14 @@ internal fun HomeViewModel.onFreqFloorAudit(v: Boolean) {
 internal fun HomeViewModel.onQosRelease(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.qosRelease = v }
 }
-
 /** Adaptive stale QoS release: touch/PSI-gated, pure config write. */
 internal fun HomeViewModel.onQosReleaseAdaptive(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.qosReleaseAdaptive = v }
+}
+
+/** Experimental schedtune touch boost: pure config write, daemon owns it. */
+internal fun HomeViewModel.onStuneBoost(v: Boolean) {
+    viewModelScope.launch(Dispatchers.IO) { config.stuneBoost = v }
 }
 
 /** Opt-in thread placement: pure config write, daemon picks it up. */

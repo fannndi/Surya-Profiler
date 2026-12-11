@@ -91,6 +91,8 @@ fun HomeScreen(vm: HomeViewModel) {
                 onQosRelease = vm::onQosRelease,
                 qosReleaseAdaptive = state.qosReleaseAdaptive,
                 onQosReleaseAdaptive = vm::onQosReleaseAdaptive,
+                stuneBoost = state.stuneBoost,
+                onStuneBoost = vm::onStuneBoost,
                 threadAffinity = state.threadAffinity,
                 onThreadAffinity = vm::onThreadAffinity,
                 displayScale = state.displayScale,

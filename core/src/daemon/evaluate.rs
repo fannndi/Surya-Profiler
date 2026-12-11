@@ -218,6 +218,8 @@ impl Runtime {
         self.freq_audit_tick();
         // Opt-in stale MIUI QoS release (default off; rate-limits itself).
         self.qos_release_tick();
+        // Opt-in interaction-scoped stune boost (default off; guards only).
+        self.stune_boost_tick();
         let wd_ms = watchdog_secs() * 1000;
         if wd_ms > 0 && self.config.get().enabled {
             self.watchdog_tick += 1;

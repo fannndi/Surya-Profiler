@@ -58,6 +58,39 @@
   (2.2 W × 60 s = 36.67 mWh), the screen split, ranking, window filter
   and UTC day keys.
 
+### Interaction-scoped stune boost (S3, experimental opt-in)
+
+- New `daemon/stune_boost.rs` (default OFF via `stune_boost`): a dedicated
+  250 ms worker polls the `NVT-ts` IRQ sum (the 3 s supervisor is far too
+  slow to catch a scroll session) and raises
+  `/dev/stune/top-app/schedtune.boost` to a small level (default 10) while
+  the touchscreen is active in idle/browse use — frequency and placement
+  follow the UI load instead of a floor — and releases the pack value (0)
+  3 s after the last touch. One engagement attempt per touch episode.
+- Harmony: the guard set mirrors the QoS release (no game/sleep profiles,
+  game-mapped apps, video/camera/phone/split, thermal yields); a live
+  nonzero boost is MIUI's own Dynamic Stune Boost — the worker
+  **abandons** (no release write) and waits for the next episode instead
+  of fighting it. The node is a cataloged pack parameter, so profile
+  applies, reconcile and Service OFF already recover a crash leftover;
+  no new hold file.
+- State-machine semantics: the first IRQ read after start is a baseline
+  (not a touch); a lost signal fails closed (immediate release); a
+  blocked engagement is not retried until the next episode. 7 unit tests
+  + a 3-case host E2E (`daemon_stune_boost.rs`: engage/release timing,
+  game-mapped foreground never engages, default-off writes nothing).
+- Device E2E: root write/readback verified (`10` → read → `0`); the
+  toggle lands in Settings and the worker starts (`stune boost: worker
+  started`); `adb input` correctly does NOT engage (the hardware `NVT-ts`
+  IRQ needs a physical touch — the known 0.17 limitation), and no false
+  writes occurred. Physical-touch engagement remains covered by the host
+  E2E and the same signal class the adaptive QoS release live-verified in
+  0.16/0.17.
+- Config plumbing: `stune_boost` (schema-3 additive, default false) on
+  both sides; the QoS/adaptive/stune flows moved to
+  `DynamicProfileConfigExperimental.kt` (300-line cap) and the Settings
+  screen gained the toggle row.
+
 ## 0.17.1 — 2026-12-10 (audit hardening, kernel compatibility)
 
 ### Audit fixes (full-repo audit: engine, daemon, bridges, CLI/privacy, Kotlin, cross-cutting)
