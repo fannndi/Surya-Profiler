@@ -37,13 +37,14 @@ pub(super) fn spawn_stdin(tx: Sender<Msg>, pubr: Arc<Publisher>) -> Result<(), S
 pub(super) fn spawn_worker(
     state_dir: PathBuf,
     bridge: Arc<Bridge>,
+    mod_cap: Arc<std::sync::atomic::AtomicU32>,
     tx: Sender<Msg>,
     work_rx: Receiver<Work>,
 ) -> Result<std::thread::JoinHandle<()>, String> {
     std::thread::Builder::new()
         .name("apply-worker".into())
         .spawn(move || {
-            let mut engine = engine_driver::EngineApplier::new(&state_dir, bridge);
+            let mut engine = engine_driver::EngineApplier::new(&state_dir, bridge, mod_cap);
             let mut on_applied = |ev: worker::AppliedEvent| {
                 let _ = tx.send(Msg::Applied(ev));
             };

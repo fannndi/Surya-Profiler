@@ -118,11 +118,13 @@ impl Runtime {
                     Some(reason.clone()),
                 );
                 // config/pack changes, explicit taps, the first apply of
-                // this daemon run and the freq-floor audit must re-plan even
-                // when the profile id is unchanged (new keys, drift while we
-                // were down)
-                let force = matches!(trigger, "config" | "profiles" | "watchdog" | "freq_audit")
-                    || !self.reconciled;
+                // this daemon run, the freq-floor audit and a thermal-anticipation
+                // step must re-plan even when the profile id is unchanged
+                // (new keys, drift while we were down, cap modulation).
+                let force = matches!(
+                    trigger,
+                    "config" | "profiles" | "watchdog" | "freq_audit" | "thermal_mod"
+                ) || !self.reconciled;
                 if force {
                     self.log("evaluate: forced re-plan");
                 }
@@ -220,6 +222,8 @@ impl Runtime {
         self.qos_release_tick();
         // Opt-in interaction-scoped stune boost (default off; guards only).
         self.stune_boost_tick();
+        // Thermal anticipation (Game profile, default on; fail-closed).
+        self.thermal_tick();
         let wd_ms = watchdog_secs() * 1000;
         if wd_ms > 0 && self.config.get().enabled {
             self.watchdog_tick += 1;

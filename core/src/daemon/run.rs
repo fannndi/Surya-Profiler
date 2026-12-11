@@ -66,11 +66,13 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
     let (msg_tx, msg_rx): (Sender<Msg>, Receiver<Msg>) = mpsc::channel();
     let (work_tx, work_rx) = mpsc::channel::<Work>();
     let (sync_tx, sync_rx) = mpsc::channel::<SyncCtx>();
+    let mod_cap = Arc::new(std::sync::atomic::AtomicU32::new(0));
 
     threads::spawn_stdin(msg_tx.clone(), publisher.clone())?;
     let worker_handle = threads::spawn_worker(
         state_dir.to_path_buf(),
         bridge.clone(),
+        mod_cap.clone(),
         msg_tx.clone(),
         work_rx,
     )?;
@@ -109,6 +111,8 @@ pub fn run(state_dir: &Path, config_path: &Path) -> Result<(), String> {
         qos_release: qos_release::QosRelease::new(),
         stune_share: Arc::new(stune_boost::Share::new()),
         stune_spawned: false,
+        thermal: thermal_control::ThermalControl::new(),
+        mod_cap: mod_cap.clone(),
         alerts: alerts::AlertState::default(),
         restoring: false,
         restored_complete: false,

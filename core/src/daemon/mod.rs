@@ -48,6 +48,7 @@ mod stats;
 mod stune_boost;
 #[cfg(test)]
 mod test_util;
+mod thermal_control;
 mod watcher;
 mod worker;
 
@@ -196,6 +197,11 @@ struct Runtime {
     stune_share: Arc<stune_boost::Share>,
     /// The opt-in stune worker is spawned once, lazily.
     stune_spawned: bool,
+    /// Thermal-anticipation controller state (Game profile only).
+    thermal: thermal_control::ThermalControl,
+    /// Shared big-cap modulation (0 = none); the engine applier reads it on
+    /// every apply so re-plans keep the modulation.
+    mod_cap: Arc<std::sync::atomic::AtomicU32>,
     /// Temperature / screen-off drain threshold state.
     alerts: alerts::AlertState,
     /// True from the service-off restore until exit/failed restore. Blocks

@@ -17,6 +17,7 @@ import com.suryaprofiler.dynamic.drainAlertRateFlow
 import com.suryaprofiler.dynamic.qosReleaseFlow
 import com.suryaprofiler.dynamic.qosReleaseAdaptiveFlow
 import com.suryaprofiler.dynamic.stuneBoostFlow
+import com.suryaprofiler.dynamic.thermalAnticipationFlow
 import com.suryaprofiler.dynamic.hibernateAppsFlow
 import com.suryaprofiler.dynamic.hibernateMinFlow
 import com.suryaprofiler.dynamic.hibernateModeFlow
@@ -85,29 +86,24 @@ class HomeViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // combine() caps at 5 flows: these toggles get their own collectors.
-        viewModelScope.launch {
-            config.freqFloorAuditFlow.collect { v ->
-                _state.update { it.copy(freqFloorAudit = v) }
-            }
-        }
-        viewModelScope.launch {
-            config.qosReleaseFlow.collect { v ->
-                _state.update { it.copy(qosRelease = v) }
-            }
-        }
-        viewModelScope.launch {
-            config.qosReleaseAdaptiveFlow.collect { v ->
-                _state.update { it.copy(qosReleaseAdaptive = v) }
-            }
-        }
-        viewModelScope.launch {
-            config.stuneBoostFlow.collect { v ->
-                _state.update { it.copy(stuneBoost = v) }
-            }
-        }
-        viewModelScope.launch {
-            config.threadAffinityFlow.collect { v ->
-                _state.update { it.copy(threadAffinity = v) }
+        for ((flow, set) in listOf(
+            config.freqFloorAuditFlow to { s: HomeUiState, v: Boolean ->
+                s.copy(freqFloorAudit = v)
+            },
+            config.qosReleaseFlow to { s: HomeUiState, v: Boolean -> s.copy(qosRelease = v) },
+            config.qosReleaseAdaptiveFlow to { s: HomeUiState, v: Boolean ->
+                s.copy(qosReleaseAdaptive = v)
+            },
+            config.stuneBoostFlow to { s: HomeUiState, v: Boolean -> s.copy(stuneBoost = v) },
+            config.thermalAnticipationFlow to { s: HomeUiState, v: Boolean ->
+                s.copy(thermalAnticipation = v)
+            },
+            config.threadAffinityFlow to { s: HomeUiState, v: Boolean ->
+                s.copy(threadAffinity = v)
+            },
+        )) {
+            viewModelScope.launch {
+                flow.collect { v -> _state.update { set(it, v) } }
             }
         }
         viewModelScope.launch {

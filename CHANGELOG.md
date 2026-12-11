@@ -91,6 +91,48 @@
   `DynamicProfileConfigExperimental.kt` (300-line cap) and the Settings
   screen gained the toggle row.
 
+### Devfreq release audit (S4, negative result)
+
+- The "stale devfreq vote" hypothesis dissolved against the device:
+  `soc:qcom,cpu-cpu-llcc-bw` has its own 5-step OPP table starting at
+  **4577**, so the observed `min=4577` is the stock kernel floor, not a
+  leftover boost; `cpu-llcc-ddr-bw` min sits at the stock 762; the
+  l3-lat mins are already daemon-managed pack keys; UFS is at its 50 MHz
+  floor; kgsl min/max are at stock. MIUI's post_boot configures the
+  bw_hwmon governors but writes **no min_freq** for the bw nodes. No
+  release path was built (slim-build rule) — the audit and the step-table
+  lesson are recorded here and in `docs/ROM-HARMONY.md` context.
+
+### Thermal anticipation (S5 flagship, default on, Game profile only)
+
+- New `daemon/thermal_control.rs`: while a Game-mapped app is foreground
+  and the battery temperature stays ≥ 42 °C for two samples, the
+  big-cluster cap is stepped down one OPP every 15 s up to two steps
+  (2304000 → 2208000 → 2169600), and stepped back up every 30 s below
+  40 °C until the profile cap returns. This pre-empts MIUI's thermal
+  trip (which clamps hard and oscillates) with a small, reversible
+  modulation — lower peak heat, no trip hysteresis, more sustained
+  performance per watt.
+- Mechanics: the temperature is read directly from the battery node each
+  3 s tick (the 30 s env sample is too coarse); the step value is picked
+  from the live OPP table only; every step re-applies the pack through
+  the normal plan with a `big_cap_override` (max ≥ floor, verify,
+  `written` ownership all apply), so reconciles and profile switches keep
+  or drop the modulation correctly. A missing temperature signal, a
+  profile switch or screen-off restores the profile cap (fail-closed).
+  The floor audit only watches `scaling_min_freq`, so the modulation
+  never fights it.
+- Config: `thermal_anticipation` (schema-3 additive, default true) on
+  both sides + a Settings row; envs `SURYAPROFILER_THERMAL_{DEBOUNCE,
+  STEP,RECOVER}_MS` tune the pacing for tests. 6 unit tests + a host E2E
+  (`daemon_thermal_control.rs`: step 1/2 on heat, recovery, restore, and
+  a re-plan while hot keeping the modulation).
+- Device E2E: game via automation → sconfig 61, caps 1804800/2304000
+  intact at 35.5 °C battery with no false modulation; switch back to
+  balance → sconfig 60, cap 1939200. The hot-path modulation is covered
+  by the host E2E (a real hot game session remains the user's daily
+  validation, as with every engine change).
+
 ## 0.17.1 — 2026-12-10 (audit hardening, kernel compatibility)
 
 ### Audit fixes (full-repo audit: engine, daemon, bridges, CLI/privacy, Kotlin, cross-cutting)

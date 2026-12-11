@@ -57,6 +57,8 @@ fun SettingsScreen(
     onQosReleaseAdaptive: (Boolean) -> Unit,
     stuneBoost: Boolean,
     onStuneBoost: (Boolean) -> Unit,
+    thermalAnticipation: Boolean,
+    onThermalAnticipation: (Boolean) -> Unit,
     threadAffinity: Boolean,
     onThreadAffinity: (Boolean) -> Unit,
     displayScale: String,
@@ -229,39 +231,9 @@ fun SettingsScreen(
                         onQosReleaseAdaptive,
                     )
                     StuneBoostRow(stuneBoost, onStuneBoost)
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Thread placement", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Pins the main/render threads (Unity/Unreal) of Game-mapped " +
-                                    "apps to the big cores while they are in front. Restored on " +
-                                    "leave, screen off, lock and Service OFF. Experimental.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = threadAffinity,
-                            onCheckedChange = onThreadAffinity,
-                        )
-                    }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Suspend charger input", style = MaterialTheme.typography.bodyMedium)
-                            Text(
-                                "Writes input_suspend=1 while the service is on. The " +
-                                    "device runs on battery and charging resumes on Service OFF. " +
-                                    "For experiments only.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = rndInputSuspend,
-                            onCheckedChange = onRndInputSuspend,
-                            enabled = serviceRunning,
-                        )
-                    }
+                    ThermalAnticipationRow(thermalAnticipation, onThermalAnticipation)
+                    ThreadPlacementRow(threadAffinity, onThreadAffinity)
+                    SuspendChargerRow(rndInputSuspend, onRndInputSuspend, serviceRunning)
                 }
             }
 

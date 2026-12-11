@@ -7,6 +7,7 @@ pub fn apply_with_pass2(
     profile: &crate::engine::profile::Profile,
     reconcile: bool,
     profiles_override: Option<&std::path::Path>,
+    big_cap_override: Option<u32>,
 ) -> Result<ApplyReport, String> {
     let p = probe::probe();
     ensure_stock(store, &p, profiles_override)?;
@@ -19,7 +20,13 @@ pub fn apply_with_pass2(
         None
     };
     let eff = reconciled.as_ref().unwrap_or(profile);
-    let plan = build_plan_with_written(eff, &p, reconcile, &store.load_state().written);
+    let plan = build_plan_opts(
+        eff,
+        &p,
+        reconcile,
+        &store.load_state().written,
+        big_cap_override,
+    );
     let mut report = apply_plan(store, &plan, &p)?;
 
     let pass1_locked: std::collections::BTreeSet<String> =
@@ -30,7 +37,13 @@ pub fn apply_with_pass2(
         .any(|l| l.reason.contains("node missing"))
     {
         let p2 = probe::probe();
-        let plan2 = build_plan_with_written(eff, &p2, reconcile, &store.load_state().written);
+        let plan2 = build_plan_opts(
+            eff,
+            &p2,
+            reconcile,
+            &store.load_state().written,
+            big_cap_override,
+        );
         if plan2.ok {
             let r2 = apply_plan(store, &plan2, &p2)?;
             // Aggregate only keys pass-2 actually re-wrote. A pass-2
@@ -97,7 +110,13 @@ pub fn apply_with_pass2(
     if floor_locked && retry_ms > 0 {
         std::thread::sleep(std::time::Duration::from_millis(retry_ms));
         let p3 = probe::probe();
-        let plan3 = build_plan_with_written(eff, &p3, reconcile, &store.load_state().written);
+        let plan3 = build_plan_opts(
+            eff,
+            &p3,
+            reconcile,
+            &store.load_state().written,
+            big_cap_override,
+        );
         if plan3.ok {
             let r3 = apply_plan(store, &plan3, &p3)?;
             if r3.ok {

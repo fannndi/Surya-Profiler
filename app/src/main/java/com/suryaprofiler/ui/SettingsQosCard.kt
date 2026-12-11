@@ -83,3 +83,61 @@ internal fun StuneBoostRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit)
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+/** Thermal anticipation for the Game profile (pre-trip cap modulation). */
+@Composable
+internal fun ThermalAnticipationRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                "Thermal anticipation (Game)",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                "While a Game-mapped app runs hot, steps the big-cluster cap down " +
+                    "up to two OPPs before MIUI's thermal trip and walks it back as " +
+                    "the battery cools. Restores the profile cap on leave, screen " +
+                    "off and any lost signal. Default on.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/** Opt-in thread placement row (moved out of the 300-line Settings screen). */
+@Composable
+internal fun ThreadPlacementRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Thread placement", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Pins the main/render threads (Unity/Unreal) of Game-mapped " +
+                    "apps to the big cores while they are in front. Restored on " +
+                    "leave, screen off, lock and Service OFF. Experimental.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/** R&D charger-input suspend row (moved out of the 300-line Settings screen). */
+@Composable
+internal fun SuspendChargerRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit, enabled: Boolean) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Suspend charger input", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "Writes input_suspend=1 while the service is on. The " +
+                    "device runs on battery and charging resumes on Service OFF. " +
+                    "For experiments only.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
+    }
+}

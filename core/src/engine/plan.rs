@@ -63,10 +63,30 @@ pub fn build_plan_with_written(
     exact_freq: bool,
     written: &BTreeMap<String, String>,
 ) -> Plan {
+    build_plan_opts(profile, probe, exact_freq, written, None)
+}
+
+/// Plan builder with an optional thermal-anticipation override for
+/// `policy6.scaling_max_freq`. The override must be a real OPP value
+/// (the caller picks it from the policy table); everything else resolves
+/// from the profile pack exactly as before.
+pub fn build_plan_opts(
+    profile: &Profile,
+    probe: &ProbeData,
+    exact_freq: bool,
+    written: &BTreeMap<String, String>,
+    big_cap_override: Option<u32>,
+) -> Plan {
     let mut errors = Vec::new();
     let mut ops = Vec::new();
 
     for (key, wanted) in &profile.params {
+        let mut wanted = wanted.clone();
+        if key == "policy6.scaling_max_freq" {
+            if let Some(cap) = big_cap_override {
+                wanted = cap.to_string();
+            }
+        }
         let e = match catalog::find(key) {
             Some(e) => e,
             None => {
@@ -107,7 +127,7 @@ pub fn build_plan_with_written(
                         .filter(|v| *v >= 0)
                 })
                 .flatten();
-            validate_value(e, wanted, probe, planned_max)
+            validate_value(e, &wanted, probe, planned_max)
         };
 
         // A frequency cap/floor is allowed to be "stricter than requested"

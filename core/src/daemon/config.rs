@@ -92,6 +92,12 @@ pub struct DaemonConfig {
     /// grace. Default off; the safe mode stays the safe default.
     #[serde(default)]
     pub qos_release_adaptive: bool,
+    /// Thermal anticipation (default on, Game profile only): step the
+    /// big-cluster cap down up to two OPPs before the MIUI thermal trip
+    /// when the battery runs hot, and back up as it cools. Fails closed to
+    /// the profile cap on any missing signal.
+    #[serde(default = "default_true")]
+    pub thermal_anticipation: bool,
     /// Experimental opt-in (default off): raise `/dev/stune/top-app/
     /// schedtune.boost` while the touchscreen is active in idle/browse use
     /// so frequency and placement follow the UI load instead of a floor.
@@ -180,6 +186,7 @@ impl Default for DaemonConfig {
             thread_affinity: false,
             app_downscale: BTreeMap::new(),
             display_scale: default_display_scale(),
+            thermal_anticipation: true,
             log_level: None,
             hide_dev_options: false,
             dev_hide_apps: BTreeSet::new(),

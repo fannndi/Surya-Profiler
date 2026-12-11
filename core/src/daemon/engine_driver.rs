@@ -32,13 +32,22 @@ fn failure_summary(rep: &apply::ApplyReport) -> String {
 pub struct EngineApplier {
     store: Store,
     bridge: Arc<Bridge>,
+    /// Thermal-anticipation big-cap modulation (0 = none), shared with the
+    /// main loop; every apply keeps the modulation so reconciles don't
+    /// restore the full cap mid-episode.
+    mod_cap: Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl EngineApplier {
-    pub fn new(state_dir: &Path, bridge: Arc<Bridge>) -> Self {
+    pub fn new(
+        state_dir: &Path,
+        bridge: Arc<Bridge>,
+        mod_cap: Arc<std::sync::atomic::AtomicU32>,
+    ) -> Self {
         EngineApplier {
             store: Store::new(state_dir),
             bridge,
+            mod_cap,
         }
     }
 }
@@ -70,7 +79,9 @@ impl EngineDriver for EngineApplier {
         let Some(profile) = files.profiles.iter().find(|p| p.id == profile_id) else {
             return Outcome::err(format!("unknown profile '{profile_id}'"));
         };
-        match apply::apply_with_pass2(&self.store, profile, reconcile, None) {
+        let mod_cap = self.mod_cap.load(std::sync::atomic::Ordering::Relaxed);
+        let big_cap_override = (mod_cap != 0).then_some(mod_cap);
+        match apply::apply_with_pass2(&self.store, profile, reconcile, None, big_cap_override) {
             Ok(rep) => {
                 // Per-key detail for debugging: failed writes are warnings,
                 // transient readback mismatches and locked keys stay Debug.

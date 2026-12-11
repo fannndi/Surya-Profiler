@@ -13,6 +13,7 @@ import com.suryaprofiler.dynamic.DynamicProfileState
 import com.suryaprofiler.dynamic.qosRelease
 import com.suryaprofiler.dynamic.qosReleaseAdaptive
 import com.suryaprofiler.dynamic.stuneBoost
+import com.suryaprofiler.dynamic.thermalAnticipation
 import com.suryaprofiler.protocol.DaemonCommands
 import com.suryaprofiler.protocol.ProfileId
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +74,11 @@ internal fun HomeViewModel.onQosReleaseAdaptive(v: Boolean) {
 /** Experimental schedtune touch boost: pure config write, daemon owns it. */
 internal fun HomeViewModel.onStuneBoost(v: Boolean) {
     viewModelScope.launch(Dispatchers.IO) { config.stuneBoost = v }
+}
+
+/** Thermal anticipation toggle: pure config write, daemon owns the caps. */
+internal fun HomeViewModel.onThermalAnticipation(v: Boolean) {
+    viewModelScope.launch(Dispatchers.IO) { config.thermalAnticipation = v }
 }
 
 /** Opt-in thread placement: pure config write, daemon picks it up. */

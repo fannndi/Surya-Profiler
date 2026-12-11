@@ -14,11 +14,13 @@ internal object ExperimentalFlows {
     val qosRelease = MutableStateFlow(false)
     val qosReleaseAdaptive = MutableStateFlow(false)
     val stuneBoost = MutableStateFlow(false)
+    val thermalAnticipation = MutableStateFlow(true)
 
     fun apply(cfg: AppConfig) {
         qosRelease.value = cfg.qosRelease
         qosReleaseAdaptive.value = cfg.qosReleaseAdaptive
         stuneBoost.value = cfg.stuneBoost
+        thermalAnticipation.value = cfg.thermalAnticipation
     }
 }
 
@@ -26,6 +28,8 @@ val DynamicProfileConfig.qosReleaseFlow: StateFlow<Boolean> get() = Experimental
 val DynamicProfileConfig.qosReleaseAdaptiveFlow: StateFlow<Boolean>
     get() = ExperimentalFlows.qosReleaseAdaptive
 val DynamicProfileConfig.stuneBoostFlow: StateFlow<Boolean> get() = ExperimentalFlows.stuneBoost
+val DynamicProfileConfig.thermalAnticipationFlow: StateFlow<Boolean>
+    get() = ExperimentalFlows.thermalAnticipation
 
 var DynamicProfileConfig.qosRelease: Boolean
     get() = ExperimentalFlows.qosRelease.value
@@ -38,3 +42,7 @@ var DynamicProfileConfig.qosReleaseAdaptive: Boolean
 var DynamicProfileConfig.stuneBoost: Boolean
     get() = ExperimentalFlows.stuneBoost.value
     set(v) { put { it.put("stune_boost", v) } }
+
+var DynamicProfileConfig.thermalAnticipation: Boolean
+    get() = ExperimentalFlows.thermalAnticipation.value
+    set(v) { put { it.put("thermal_anticipation", v) } }

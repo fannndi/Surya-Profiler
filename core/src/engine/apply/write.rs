@@ -8,7 +8,7 @@ pub use pass2::apply_with_pass2;
 use super::verify::verified_readback;
 use super::{now_secs, ApplyReport, LockedKey, WriteResult};
 use crate::engine::catalog;
-use crate::engine::plan::{build_plan_with_written, OpStatus, Plan, PlannedOp};
+use crate::engine::plan::{build_plan_opts, OpStatus, Plan, PlannedOp};
 use crate::engine::probe::{self, ProbeData};
 
 pub(super) fn write_one(op_path: &str, resolved: &str) -> Result<(), String> {

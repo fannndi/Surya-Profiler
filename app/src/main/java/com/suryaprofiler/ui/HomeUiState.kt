@@ -42,6 +42,8 @@ data class HomeUiState(
     val qosReleaseAdaptive: Boolean = false,
     /** Experimental opt-in: schedtune touch boost in idle/browse use. */
     val stuneBoost: Boolean = false,
+    /** Thermal anticipation (Game only): pre-trip big-cap modulation. */
+    val thermalAnticipation: Boolean = true,
     /** Opt-in thread placement for apps mapped to Game. */
     val threadAffinity: Boolean = false,
     /** Global display preset (`off`, `hd`, `80`, ...). */

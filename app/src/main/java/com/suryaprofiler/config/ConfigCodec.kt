@@ -22,6 +22,8 @@ data class AppConfig(
     val qosReleaseAdaptive: Boolean = false,
     /** Experimental opt-in: schedtune touch boost in idle/browse use. */
     val stuneBoost: Boolean = false,
+    /** Thermal anticipation (Game only): pre-trip big-cap modulation. */
+    val thermalAnticipation: Boolean = true,
     /** Opt-in thread placement for apps mapped to Game (default off). */
     val threadAffinity: Boolean = false,
     /** Per-app render scale (`cmd game downscale`); canonical ratio strings. */
@@ -97,6 +99,7 @@ object ConfigCodec {
             qosRelease = json.optBoolean("qos_release", false),
             qosReleaseAdaptive = json.optBoolean("qos_release_adaptive", false),
             stuneBoost = json.optBoolean("stune_boost", false),
+            thermalAnticipation = json.optBoolean("thermal_anticipation", true),
             threadAffinity = json.optBoolean("thread_affinity", false),
             appDownscale = json.optJSONObject("app_downscale")?.let { obj ->
                 buildMap {
@@ -157,6 +160,7 @@ object ConfigCodec {
         .put("qos_release", config.qosRelease)
         .put("qos_release_adaptive", config.qosReleaseAdaptive)
         .put("stune_boost", config.stuneBoost)
+        .put("thermal_anticipation", config.thermalAnticipation)
         .put("thread_affinity", config.threadAffinity)
         .put("app_downscale", JSONObject().also { out ->
             for ((pkg, ratio) in config.appDownscale) out.put(pkg, ratio)
